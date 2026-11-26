@@ -98,6 +98,13 @@ op_scene:
     lda (script_ptr),y
     jmp load_scene          ; ends the script: the rest is in the old scene's bank
 
+op_sound:
+    ldy #1
+    lda (script_ptr),y
+    jsr play_sfx
+    lda #2
+    jmp script_next
+
 op_music:
     ldy #1
     lda (script_ptr),y

@@ -1,4 +1,7 @@
-; Music. play_song runs from the main code; music_update runs in the NMI.
+; Music and sound effects. play_song and play_sfx run from the main code;
+; music_update and sfx_update run in the NMI. A sound effect borrows pulse 2
+; or the noise channel: while it plays the music leaves that channel alone,
+; and when it ends the channel gets the music's current note back.
 
 ; A = song number, or $FF to stop. Leaves a song alone if it's already playing.
 play_song:
@@ -119,6 +122,22 @@ mus_advance:
 
 ; Start note Y (0 = silence) on channel X.
 play_note:
+    tya
+    sta mus_cur,x           ; remember it for when a sound effect ends
+    cpx #2                  ; is a sound effect using this channel?
+    bne @not_p2
+    lda sfx_chan
+    cmp #1
+    beq @borrowed
+@not_p2:
+    cpx #6
+    bne @free
+    lda sfx_chan
+    cmp #2
+    bne @free
+@borrowed:
+    rts
+@free:
     cpx #2
     beq @pulse2
     bcs @not_pulse
@@ -182,3 +201,102 @@ play_note:
     sta $400C
     rts
 
+
+; A = sound number: start it, replacing any sound already playing.
+play_sfx:
+    cmp #SOUND_COUNT
+    bcs @done
+    pha
+    jsr sfx_release         ; the NMI keeps out from here (sfx_chan = 0)
+    pla
+    tax
+    lda sound_lo,x
+    sta sfx_ptr
+    lda sound_hi,x
+    sta sfx_ptr+1
+    ldy #0
+    lda (sfx_ptr),y         ; channel: 0 pulse, 1 noise
+    clc
+    adc #1
+    sta sfx_new
+    inc sfx_ptr
+    bne @ptr
+    inc sfx_ptr+1
+@ptr:
+    lda #1
+    sta sfx_timer           ; first step on the next frame
+    lda #$FF
+    sta sfx_hi
+    lda sfx_new
+    sta sfx_chan            ; 1 = pulse 2, 2 = noise
+@done:
+    rts
+
+; Give a borrowed channel back to the music (or silence it).
+sfx_release:
+    lda sfx_chan
+    beq @done
+    ldx #0
+    stx sfx_chan
+    ldx #2                  ; pulse 2
+    cmp #1
+    beq @restore
+    ldx #6                  ; noise
+@restore:
+    lda mus_on
+    beq @silence
+    ldy mus_cur,x
+    jmp play_note
+@silence:
+    lda #$30
+    cpx #2
+    bne @noise
+    sta $4004
+    rts
+@noise:
+    sta $400C
+@done:
+    rts
+
+; Next step of the sound effect: frames, volume/duty, pitch.
+sfx_update:
+    lda sfx_chan
+    beq @done
+    dec sfx_timer
+    bne @done
+    ldy #0
+    lda (sfx_ptr),y         ; frames (0 = the end)
+    beq sfx_release
+    sta sfx_timer
+    iny
+    lda (sfx_ptr),y
+    ldx sfx_chan
+    cpx #2
+    beq @noise
+    sta $4004               ; pulse 2
+    iny
+    lda (sfx_ptr),y
+    sta $4006
+    iny
+    lda (sfx_ptr),y
+    cmp sfx_hi              ; writing the high byte restarts the wave: only on change
+    beq @same
+    sta sfx_hi
+    sta $4007
+@same:
+    lda #4
+    bne @advance
+@noise:
+    sta $400C
+    iny
+    lda (sfx_ptr),y
+    sta $400E
+    lda #3
+@advance:
+    clc
+    adc sfx_ptr
+    sta sfx_ptr
+    bcc @done
+    inc sfx_ptr+1
+@done:
+    rts

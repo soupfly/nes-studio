@@ -14,7 +14,18 @@ const NOISE_PERIODS = [4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 
 const PIANO = { z: 0, s: 1, x: 2, d: 3, c: 4, v: 5, g: 6, b: 7, h: 8, n: 9, j: 10, m: 11, ",": 12,
                 q: 12, 2: 13, w: 14, 3: 15, e: 16, r: 17, 5: 18, t: 19, 6: 20, y: 21, 7: 22, u: 23, i: 24 };
 
-const mus = { song: 0, row: 0, ch: 0, octave: 4, player: null };
+const mus = { song: 0, row: 0, ch: 0, octave: 4, player: null, tab: "songs" };
+
+// Songs | Sounds tabs at the top of the Music view.
+function musicTabs() {
+  return `<div class="row"><span class="seg">
+    <button id="tabsongs" class="${mus.tab === "songs" ? "on" : ""}">Songs</button>
+    <button id="tabsounds" class="${mus.tab === "sounds" ? "on" : ""}">Sound effects</button></span></div>`;
+}
+function wireMusicTabs() {
+  $("tabsongs").onclick = () => { mus.tab = "songs"; buildMusicView(); };
+  $("tabsounds").onclick = () => { mus.tab = "sounds"; buildMusicView(); };
+}
 
 const noteIndex = (name) => {
   const m = /^([A-G][-#])([0-7])$/.exec(name || "");
@@ -53,10 +64,18 @@ const song = () => P.songs[mus.song];
 function buildMusicView() {
   const box = $("musicview");
   stopPreview();
+  if (mus.tab === "sounds") {
+    box.innerHTML = musicTabs();
+    wireMusicTabs();
+    buildSoundsView(box);
+    wireMusicTabs();
+    return;
+  }
   if (!P.songs.length) {
-    box.innerHTML = `<div class="row"><button id="mnew">New song</button>
+    box.innerHTML = musicTabs() + `<div class="row"><button id="mnew">New song</button>
       <span class="hint">No songs yet. Songs play in scenes (pick one in the scene bar) or from a "Play song" block.</span></div>`;
     $("mnew").onclick = newSong;
+    wireMusicTabs();
     return;
   }
   mus.song = Math.min(mus.song, P.songs.length - 1);
@@ -64,7 +83,7 @@ function buildMusicView() {
   mus.row = Math.min(mus.row, s.rows - 1);
   const songOpts = P.songs.map((x, i) => `<option value="${i}">${i + 1}. ${esc(x.name)}</option>`).join("");
   const octOpts = [0, 1, 2, 3, 4, 5, 6, 7].map((o) => `<option${o === mus.octave ? " selected" : ""}>${o}</option>`).join("");
-  box.innerHTML = `
+  box.innerHTML = musicTabs() + `
     <div class="row">
       <label>Song <select id="msong">${songOpts}</select></label>
       <button id="mnew">New song</button>
@@ -85,6 +104,7 @@ function buildMusicView() {
       from C (Q 2 W 3 E R 5 T 6 Y 7 U is the next). <b>.</b> stops the note, Delete clears,
       arrows move, [ and ] change octave. Empty cells keep the last note going.
       Pulse plays A-1 to B-7, triangle A-0 to B-6 (no volume control); on noise the note picks a hiss pitch.</p>`;
+  wireMusicTabs();
   $("msong").value = mus.song;
   $("msong").onchange = (e) => { mus.song = +e.target.value; mus.row = 0; buildMusicView(); };
   $("mnew").onclick = newSong;
@@ -158,7 +178,7 @@ function resizeSong(s, rows) {
 
 // Keyboard entry, active while the music view is showing.
 function musicKey(e) {
-  if (!P.songs.length || $("musicview").hidden) return;
+  if (!P.songs.length || $("musicview").hidden || mus.tab !== "songs") return;
   if (/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const s = song(), ch = CHANNELS[mus.ch];

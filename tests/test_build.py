@@ -136,7 +136,8 @@ class EncodeTests(unittest.TestCase):
             with open(path, "w") as f:
                 f.write(project.dumps(v1))
             q = project.load(path)
-        self.assertEqual(q["format"], 7)
+        self.assertEqual(q["format"], 8)
+        self.assertEqual(q["sounds"], [])
         self.assertEqual(q["scenes"][0]["start"], [])
         self.assertEqual(q["variables"], [])
         self.assertEqual(q["mapper"], "auto")
@@ -191,6 +192,39 @@ class EncodeTests(unittest.TestCase):
             cmds = [{"type": "if", "flag": 0, "then": cmds, "else": []}]
         with self.assertRaises(script.ScriptError):
             script.validate(cmds, "s", {"flags": 1, "scenes": 1})
+
+    def test_sound_encoding(self):
+        pulse = {"name": "p", "channel": "pulse", "duty": 2, "speed": 3,
+                 "steps": [{"pitch": music.note_index("A-4"), "volume": 12},
+                           {"pitch": music.note_index("A-5"), "volume": 0}]}
+        self.assertEqual(music.encode_sound(pulse),
+                         bytes([0, 3, 0xBC, 253, 0, 3, 0xB0, 126, 0, 0]))   # A-4 = timer 253
+        noise = {"name": "n", "channel": "noise", "duty": 0, "speed": 1,
+                 "steps": [{"pitch": 15, "volume": 9}]}
+        self.assertEqual(music.encode_sound(noise), bytes([1, 1, 0x39, 15, 0]))
+        for snd in music.demo_sounds():
+            music.validate_sound(snd, "demo")
+
+    def test_rejects_bad_sounds(self):
+        good = {"name": "s", "channel": "pulse", "duty": 1, "speed": 2,
+                "steps": [{"pitch": 48, "volume": 8}]}
+        for change in ({"channel": "triangle"}, {"speed": 9}, {"steps": []},
+                       {"steps": [{"pitch": 10, "volume": 8}]},           # below A-1
+                       {"steps": [{"pitch": 48, "volume": 16}]},
+                       {"channel": "noise", "steps": [{"pitch": 16, "volume": 1}]},
+                       {"steps": [{"pitch": 48, "volume": 1}] * 33}):
+            with self.assertRaises(music.MusicError, msg=change):
+                music.validate_sound(dict(good, **change), "s")
+
+    def test_play_sound_block(self):
+        p = project.default_project()
+        p["scenes"][0]["triggers"][0]["script"] = [{"type": "playSound", "sound": 2}]
+        project.validate(p)
+        self.assertEqual(script.compile_script([{"type": "playSound", "sound": 2}], "s", [])[1],
+                         f"    .byte {script.OP_SOUND}, 2")
+        p["scenes"][0]["triggers"][0]["script"] = [{"type": "playSound", "sound": 9}]
+        with self.assertRaises(project.ProjectError):
+            project.validate(p)
 
     def test_song_encoding(self):
         song = music.blank_song("t", rows=4, speed=100)

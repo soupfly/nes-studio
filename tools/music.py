@@ -21,6 +21,21 @@ On the noise channel the note picks one of its 16 hiss pitches.
 
 Encoded, each channel is a stream of (note, frames) pairs, where note 0 is
 silence, 1-96 is C0-B7, $FE means keep going, and $FF ends the stream.
+
+A sound effect:
+
+  {
+    "name": "Jump",
+    "channel": "pulse",          "pulse" (borrows pulse 2) or "noise"
+    "duty": 2,                   pulse tone, 0-3
+    "speed": 2,                  frames per step, 1-8
+    "steps": [{"pitch": 48, "volume": 12}, ...]    1-32 steps
+  }
+
+Pulse pitches are note numbers (C0 = 0, so 48 is C-4); noise pitches are
+0-15, 15 the deepest. Encoded: a channel byte (0 pulse, 1 noise), then per
+step its frames, the volume/duty register value and the pitch (2 bytes of
+timer for pulse, 1 for noise), and a 0 to end.
 """
 
 import re
@@ -31,6 +46,9 @@ NOTE_RE = re.compile(r"^([A-G][-#])([0-7])$")
 CPU_HZ = 1789773            # NTSC
 MAX_ROWS = 256
 MAX_SONGS = 32
+MAX_SOUNDS = 32
+MAX_STEPS = 32
+SOUND_CHANNELS = ("pulse", "noise")
 HOLD, END = 0xFE, 0xFF
 
 
@@ -176,6 +194,77 @@ def songs_asm(songs):
             for k in range(0, len(data), 16):
                 out.append("    .byte " + ", ".join(f"${b:02X}" for b in data[k:k + 16]))
     return out + period_tables()
+
+
+def validate_sound(sound, where):
+    if not isinstance(sound, dict) or not isinstance(sound.get("name"), str):
+        raise MusicError(f"{where}: a sound needs a name")
+    if sound.get("channel") not in SOUND_CHANNELS:
+        raise MusicError(f"{where}.channel: expected pulse or noise")
+    _num(sound.get("duty"), 0, 3, where + ".duty")
+    _num(sound.get("speed"), 1, 8, where + ".speed")
+    steps = sound.get("steps")
+    if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_STEPS:
+        raise MusicError(f"{where}.steps: 1-{MAX_STEPS} steps")
+    for i, st in enumerate(steps):
+        sw = f"{where}.steps[{i}]"
+        if not isinstance(st, dict):
+            raise MusicError(f"{sw}: expected a step")
+        _num(st.get("volume"), 0, 15, sw + ".volume")
+        if sound["channel"] == "noise":
+            _num(st.get("pitch"), 0, 15, sw + ".pitch")
+        else:
+            _num(st.get("pitch"), 0, 95, sw + ".pitch")
+            if not playable("pulse1", st["pitch"]):
+                lo, hi = note_range("pulse1")
+                raise MusicError(f"{sw}.pitch: pulse sounds play {lo} to {hi}")
+
+
+def encode_sound(sound):
+    """A sound -> bytes for the engine's sound player."""
+    noise = sound["channel"] == "noise"
+    out = bytearray([1 if noise else 0])
+    for st in sound["steps"]:
+        if noise:
+            out += bytes([sound["speed"], 0x30 | st["volume"], st["pitch"] & 15])
+        else:
+            p = max(8, min(2047, pulse_period(st["pitch"])))
+            out += bytes([sound["speed"], sound["duty"] << 6 | 0x30 | st["volume"], p & 0xFF, p >> 8])
+    out.append(0)
+    return bytes(out)
+
+
+def sounds_asm(sounds):
+    """ca65 source for the sound effects (fixed bank)."""
+    out = [f"SOUND_COUNT = {len(sounds)}"]
+    if sounds:
+        names = ", ".join(f"sound{i}" for i in range(len(sounds)))
+        out += [f"sound_lo: .lobytes {names}", f"sound_hi: .hibytes {names}"]
+    else:
+        out += ["sound_lo:", "sound_hi:"]
+    for i, snd in enumerate(sounds):
+        data = encode_sound(snd)
+        out.append(f"; sound {i}: {snd['name']}")
+        out.append(f"sound{i}:")
+        for k in range(0, len(data), 16):
+            out.append("    .byte " + ", ".join(f"${b:02X}" for b in data[k:k + 16]))
+    return out
+
+
+def demo_sounds():
+    """A rising jingle, a cluck and a falling bloop for the demo."""
+    apple = {"name": "Apple", "channel": "pulse", "duty": 2, "speed": 3,
+             "steps": [{"pitch": note_index(n), "volume": v}
+                       for n, v in (("C-5", 12), ("E-5", 12), ("G-5", 12), ("C-6", 11),
+                                    ("C-6", 8), ("C-6", 5), ("C-6", 2))]}
+    cluck = {"name": "Cluck", "channel": "noise", "duty": 0, "speed": 2,
+             "steps": [{"pitch": p, "volume": v}
+                       for p, v in ((4, 10), (6, 8), (0, 0), (3, 9), (5, 6), (7, 3))]}
+    bloop = {"name": "Bloop", "channel": "pulse", "duty": 1, "speed": 2,
+             "steps": [{"pitch": note_index(n), "volume": v}
+                       for n, v in (("G-5", 10), ("D-5", 10), ("A-4", 9), ("E-4", 7),
+                                    ("B-3", 4), ("G-3", 2))]}
+    return [apple, cluck, bloop]
 
 
 def blank_song(name, rows=32, speed=8):

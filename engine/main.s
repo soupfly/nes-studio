@@ -115,7 +115,8 @@ OP_CHOICE = 13          ; count, prompt line, count x option lines, count x poin
 OP_MOVE  = 14           ; actor ($FF = player), x (2), y (2): walk there
 OP_FACE  = 15           ; actor, direction
 OP_SHOW  = 16           ; actor, 0 = hide / 1 = show
-OP_COUNT = 17
+OP_SOUND = 17           ; sound: play a sound effect
+OP_COUNT = 18
 
 VAR_MARK_END = $20      ; text bytes below this print a variable
 
@@ -174,6 +175,12 @@ mus_timer:   .res 8
 mus_ctrl:    .res 8
 mus_loop:    .res 1
 mus_note:    .res 1
+mus_cur:     .res 8     ; each channel's current music note
+sfx_chan:    .res 1     ; sound effect playing: 0 none, 1 pulse 2, 2 noise
+sfx_timer:   .res 1
+sfx_ptr:     .res 2
+sfx_hi:      .res 1     ; pulse timer high byte last written
+sfx_new:     .res 1
 pressed:     .res 1     ; buttons that went down this frame
 moving:      .res 1
 anim:        .res 1
@@ -705,6 +712,7 @@ nmi:
 @no_updates:
     jsr set_scroll
     jsr music_update
+    jsr sfx_update
     inc nmi_count
     pla
     tay
@@ -745,7 +753,7 @@ probe_dy:       .byte 20, 3, 12, 12
 bit_mask:       .byte $01, $02, $04, $08, $10, $20, $40, $80
 op_table:       .word op_end, op_text, op_set, op_clear, op_if, op_jump, op_scene, op_wait
                 .word op_music, op_setvar, op_addvar, op_subvar, op_ifvar, op_choice
-                .word op_move, op_face, op_show
+                .word op_move, op_face, op_show, op_sound
 test_masks:     .byte 2, 5, 1, 6, 4, 3  ; = != < >= > <= as less/equal/greater bits
 face_opposite:  .byte 1, 0, 3, 2        ; down<->up, right<->left
 wander_dx:      .byte 0, 0, 16, <-16    ; down, up, right, left

@@ -34,6 +34,7 @@ const BLOCK_TYPES = {
   showActor: { label: "Show actor", make: (env) => ({ type: "showActor", actor: defaultActor(env, false) }) },
   playSong: { label: "Play song", make: () => ({ type: "playSong", song: 0 }) },
   stopMusic: { label: "Stop music", make: () => ({ type: "stopMusic" }) },
+  playSound: { label: "Play sound", make: () => ({ type: "playSound", sound: 0 }) },
 };
 const MAX_FLAGS = 64, MAX_VARS = 32;
 const VAR_TESTS = [["==", "="], ["!=", "\u2260"], ["<", "<"], [">=", "\u2265"], [">", ">"], ["<=", "\u2264"]];
@@ -403,6 +404,20 @@ function renderBlock(cmd, list, index, env) {
     case "stopMusic":
       b.appendChild(head);
       break;
+    case "playSound": {
+      const sel = el("select");
+      env.sounds().forEach((s, i) => {
+        const o = el("option", "", s.name);
+        o.value = i;
+        sel.appendChild(o);
+      });
+      sel.value = cmd.sound;
+      sel.onchange = () => { cmd.sound = +sel.value; env.changed(false); };
+      head.appendChild(sel);
+      b.appendChild(head);
+      if (!env.sounds().length) b.appendChild(el("p", "hint warn", "There are no sounds yet: make one in Music, Sound effects."));
+      break;
+    }
     case "wait":
       head.appendChild(numInput(cmd, "frames", 1, 255, env));
       head.appendChild(el("span", "", "frames (60 = 1 second)"));

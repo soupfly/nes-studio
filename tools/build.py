@@ -327,7 +327,8 @@ def write_data(p, gen_dir, mapper):
         "palette.bin": encode_palette(p),
         "solid.bin": encode_solid(p),
         "scenes.inc": inc.encode(),
-        "songs.inc": ("\n".join(music.songs_asm(p["songs"])) + "\n").encode(),
+        "songs.inc": ("\n".join(music.songs_asm(p["songs"]) + music.sounds_asm(p["sounds"]))
+                      + "\n").encode(),
         "font.inc": font.constants_inc().encode(),
     }
     for i, s in enumerate(p["scenes"]):

@@ -1,9 +1,9 @@
-"""Project file format for NES Studio (project.json, format 7).
+"""Project file format for NES Studio (project.json, format 8).
 
 A project is one JSON file:
 
   {
-    "format": 7,
+    "format": 8,
     "name": "Demo",
     "mapper": "auto",          cartridge: "auto", "nrom" (32 KB) or "uxrom" (128 KB)
     "palettes": {
@@ -18,6 +18,7 @@ A project is one JSON file:
     "flags":  ["flag name", ...],   up to 64 on/off switches scripts can use
     "variables": ["name", ...],     up to 32 numbers (0-255) scripts can use
     "songs":  [song, ...],          up to 32, described in music.py
+    "sounds": [sound effect, ...],  up to 32, described in music.py
     "player": {"tile": first tile of the walk sheet, "palette"},
     "start":  {"scene": scene number, "x", "y"},
     "scenes": [
@@ -64,7 +65,7 @@ import font
 import music
 import script
 
-FORMAT = 7
+FORMAT = 8
 MOVEMENTS = ("still", "wander")
 MAPPERS = ("auto", "nrom", "uxrom")
 MUSIC_KEEP, MUSIC_STOP = -1, -2
@@ -166,6 +167,9 @@ def upgrade(p):
                 a.setdefault("hidden", False)
             scene["start"] = []
         p["format"] = 7
+    if p.get("format") == 7:
+        p["sounds"] = []
+        p["format"] = 8
     return p
 
 
@@ -185,7 +189,7 @@ def _script(cmds, where, p, scene=None, owner=None):
         script.validate(cmds, where, {
             "flags": len(p["flags"]), "variables": len(p["variables"]),
             "variable_names": p["variables"], "scenes": len(p["scenes"]),
-            "songs": len(p["songs"]),
+            "songs": len(p["songs"]), "sounds": len(p["sounds"]),
             "actors": len(scene["actors"]) if scene else 0, "self": owner,
             "limits": pos_limits(scene) if scene else (240, 223),
             "scene_limits": [pos_limits(sc) for sc in p["scenes"]]})
@@ -304,6 +308,11 @@ def validate(p):
         raise ProjectError("variables: two variables have the same name")
     if p.get("mapper") not in MAPPERS:
         raise ProjectError(f"mapper: expected one of {', '.join(MAPPERS)}")
+    for i, snd in enumerate(_list(p.get("sounds"), "sounds", music.MAX_SOUNDS)):
+        try:
+            music.validate_sound(snd, f"sounds[{i}]")
+        except music.MusicError as e:
+            raise ProjectError(str(e)) from None
     for i, song in enumerate(_list(p.get("songs"), "songs", music.MAX_SONGS)):
         try:
             music.validate_song(song, f"songs[{i}]")
@@ -497,14 +506,16 @@ def default_project(name="Demo"):
             "else": [{"type": "text", "text": "THE GARDEN\n\nThe house is through the gap in "
                                               "the north wall. Someone lives there."}],
         }]),
-        _actor("Chicken", 40, 160, 36, 3, [{"type": "text", "text": "Cluck cluck!"}],
+        _actor("Chicken", 40, 160, 36, 3, [{"type": "playSound", "sound": 1},
+                                           {"type": "text", "text": "Cluck cluck!"}],
                facing="right", movement="wander"),
     ]
     garden["triggers"] = [{
         "x": 18, "y": 16, "w": 11, "h": 9,
         "script": [{
             "type": "if", "flag": saw_pond, "then": [],
-            "else": [{"type": "text", "text": "The water looks cold and deep. Best not to swim."},
+            "else": [{"type": "playSound", "sound": 2},
+                     {"type": "text", "text": "The water looks cold and deep. Best not to swim."},
                      {"type": "setFlag", "flag": saw_pond}],
         }],
     }]
@@ -529,6 +540,7 @@ def default_project(name="Demo"):
                                  {"type": "wait", "frames": 20},
                                  {"type": "move", "actor": "self", "x": 120, "y": 96},
                                  {"type": "changeVar", "var": apples, "amount": 1},
+                                 {"type": "playSound", "sound": 0},
                                  {"type": "text", "text": "Here you go! You have {apples} "
                                                           "apples now."}],
                     }]},
@@ -563,6 +575,7 @@ def default_project(name="Demo"):
         "variables": ["apples"],
         "mapper": "auto",
         "songs": music.demo_songs(),
+        "sounds": music.demo_sounds(),
         "player": {"tile": 0, "palette": 0},
         "start": {"scene": 0, "x": 120, "y": 112},
         "scenes": [garden, house],

@@ -91,6 +91,7 @@ fceux --loadlua tests/boot_test.lua projects/demo/build/game.nes
 | `tools/music.py` | Songs: checking them and encoding them for the engine's player |
 | `engine/uxrom.cfg` | ld65 memory map for UxROM (128 KB, banked) |
 | `editor/static/music.js` | The music tracker and its browser preview |
+| `editor/static/sounds.js` | The sound effect editor (bar graphs) and its preview |
 | `editor/static/emu.js` | The built-in NES emulator (also runs in Node) |
 | `editor/static/player.js` | The Play window: picture, keys and sound |
 | `editor/static/pngimport.js` | Converting images to NES tiles, palettes and maps (also runs in Node) |
@@ -177,6 +178,7 @@ palette into the script (or click one to add it at the end), drag the
 | Go to scene | Loads a scene with the player at x, y (**Pick** to click the spot). Ends the script. |
 | Wait | Pauses for a number of frames (60 = 1 second). |
 | Play song / Stop music | Starts a song (left alone if it's already playing) or stops the music. |
+| Play sound | Plays a sound effect over the music. A new sound replaces one still playing. |
 
 The player can't move while a script runs. The demo uses a "met elder" flag
 so the elder and the sign say something different once you've met, and a
@@ -195,6 +197,15 @@ H N J M is one octave from C, Q 2 W 3 E R 5 T 6 Y 7 U the next. **.** stops a
 note, Delete clears a cell, [ and ] change octave. Empty cells keep the last
 note going. **Play** previews the song in the browser with sounds close to
 the NES ones.
+
+**Sound effects** are on the Music view's **Sound effects** tab. A sound is
+up to 32 steps on a pulse channel or the noise channel; draw each step's
+pitch and volume as bars with the mouse (PICO-8 style), set the pulse duty
+and how many frames a step lasts, or start from a preset (jump, coin,
+laser, hit, explosion). **Play** previews it. In the game a **Play sound**
+block starts one: a pulse sound borrows pulse 2 from the music and a noise
+sound borrows the noise channel, and the music gets the channel back (at
+its current note) when the sound ends.
 
 Each scene can start a song (or silence, or keep what's playing) from the
 **Music** menu in the scene bar. Music keeps playing through text boxes and
@@ -238,7 +249,7 @@ check in FCEUX or on hardware. It also runs in Node, where
 - 64 sprites on screen; the 16x16 player uses 4 and each actor 4, and plain
   sprites share the rest. The NES shows only 8 per scanline.
 - Up to 100 scenes, 8 actors, 16 exits and 16 triggers per scene, 64 flags,
-  32 variables and 32 songs. A one-screen scene takes about 1.3 KB and an
+  32 variables, 32 songs and 32 sound effects. A one-screen scene takes about 1.3 KB and an
   8-screen one about 10 KB, so NROM fits roughly 20 small scenes and UxROM
   seven banks of them (each scene must fit in one 16 KB bank).
 
@@ -282,5 +293,6 @@ walls as in most top-down games. **Show solid** marks walls on the scene.
 5. **Done:** UxROM cartridges for bigger games; songs with a tracker editor.
 6. **Done:** play the game inside the editor.
 
-Ideas for later: sound effects, sprite flicker handling, a platformer scene
-type, and an undo button.
+Ideas for later: undo, button scripts, actor collisions and projectiles,
+saving progress, sprite flicker handling, a platformer scene type, and
+exporting a game as a web page.

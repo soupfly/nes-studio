@@ -102,7 +102,18 @@ check("choice shows the cursor on the first answer", boxCell(4, 3) === 0xF0 && b
 hold({ A: true }, 2);           // "Yes please": the elder walks off for one
 hold({}, 22);
 check("elder walks off to fetch it", nes.ram[labels.act_y] < 96, `elder y ${nes.ram[labels.act_y]}`);
-hold({}, 80);
+let sfxSeen = false, sfxTop = 0;         // the "Apple" sound on pulse 2
+for (let i = 0; i < 80; i++) {
+  hold({}, 1);
+  if (rd(labels.sfx_chan) === 1) {
+    sfxSeen = true;
+    const p2 = nes.audioState()[1];
+    if (p2.volume > 0 && p2.freq > sfxTop) sfxTop = p2.freq;
+  }
+}
+check("the apple sound plays on pulse 2", sfxSeen && Math.abs(sfxTop - 1046.5) < 5,
+  `seen ${sfxSeen}, highest ${sfxTop.toFixed(1)} Hz, want C6 1046.5`);
+check("the sound finishes and gives the channel back", rd(labels.sfx_chan) === 0, `sfx_chan ${rd(labels.sfx_chan)}`);
 check("choosing Yes adds an apple", nes.ram[labels.vars] === 1, `apples ${nes.ram[labels.vars]}`);
 check("text shows the variable", boxText() === "C8 C5" && boxCell(2, 24) === 0xDC,
   `text starts ${boxText()}, column 24 ${hex(boxCell(2, 24))}, want C8 C5 and DC (1)`);
@@ -170,6 +181,14 @@ hold({ up: true }, 208);                   // back up to the pond's level, y 172
 hold({ left: true }, 260);                 // steps into the pond trigger at x 223 (and the box draws)
 check("pond trigger shows its text while scrolled", rd(6) !== 0 && px() === 223 && boxText() === "D4 C8" && camx() > 0,
   `${wpos()}, text starts ${boxText()}, want x 223 and D4 C8 (TH)`);
+// the pond's "Bloop" borrowed pulse 2 from the garden song; it should be back
+{
+  const note = rd(labels.mus_cur + 2), p2 = nes.audioState()[1];
+  const want = note > 0 ? 440 * Math.pow(2, (note - 1 - 57) / 12) : 0;
+  check("the music gets pulse 2 back after a sound", rd(labels.sfx_chan) === 0 &&
+    (note === 0 ? p2.volume === 0 : Math.abs(p2.freq - want) < 3),
+    `music note ${note} (${want.toFixed(1)} Hz), pulse 2 at ${p2.freq.toFixed(1)} Hz`);
+}
 pressA();
 let fontLeft = 0;
 for (let c = 0; c < 32; c++) if (boxCell(2, c) >= 0xC0) fontLeft++;

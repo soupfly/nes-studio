@@ -108,7 +108,19 @@ check("choice shows the cursor on the first answer", box_cell(4, 3) == 0xF0 and 
 hold({ A = true }, 2)                -- "Yes please": the elder walks off for one
 hold({}, 22)
 check("elder walks off to fetch it", rd(labels.act_y) < 96, "elder y " .. rd(labels.act_y))
-hold({}, 80)
+local sfx_seen, sfx_top = false, 0     -- the "Apple" sound on pulse 2
+for _ = 1, 80 do
+  joypad.set(1, {})
+  emu.frameadvance()
+  if rd(labels.sfx_chan) == 1 then
+    sfx_seen = true
+    local s2 = sound.get().rp2a03.square2
+    if s2.volume > 0 and s2.frequency > sfx_top then sfx_top = s2.frequency end
+  end
+end
+check("the apple sound plays on pulse 2", sfx_seen and math.abs(sfx_top - 1046.5) < 5,
+      string.format("seen %s, highest %.1f Hz, want C6 1046.5", tostring(sfx_seen), sfx_top))
+check("the sound finishes and gives the channel back", rd(labels.sfx_chan) == 0, "sfx_chan " .. rd(labels.sfx_chan))
 check("choosing Yes adds an apple", rd(labels.vars) == 1, "apples " .. rd(labels.vars))
 check("text shows the variable", box_text() == "C8 C5" and box_cell(2, 24) == 0xDC,
       string.format("text starts %s, column 24 %02X, want C8 C5 and DC (1)", box_text(), box_cell(2, 24)))
@@ -181,6 +193,13 @@ hold({ up = true }, 208)             -- back up to the pond's level, y 172
 hold({ left = true }, 260)           -- steps into the pond trigger at x 223 (and the box draws)
 check("pond trigger shows its text while scrolled", rd(0x06) ~= 0 and px() == 223 and box_text() == "D4 C8"
         and camx() > 0, wpos() .. ", text starts " .. box_text() .. ", want x 223 and D4 C8 (TH)")
+-- the pond's "Bloop" borrowed pulse 2 from the garden song; it should be back
+local note = rd(labels.mus_cur + 2)
+local s2 = sound.get().rp2a03.square2
+local want = note > 0 and 440 * 2 ^ ((note - 1 - 57) / 12) or 0
+check("the music gets pulse 2 back after a sound", rd(labels.sfx_chan) == 0 and
+      (note == 0 and s2.volume == 0 or math.abs(s2.frequency - want) < 3),
+      string.format("music note %d (%.1f Hz), pulse 2 at %.1f Hz", note, want, s2.frequency))
 press_a()
 local font_left = 0
 for c = 0, 31 do if box_cell(2, c) >= 0xC0 then font_left = font_left + 1 end end

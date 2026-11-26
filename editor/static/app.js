@@ -862,6 +862,7 @@ function scriptEnv(owner = null) {
     variables: () => P.variables,
     scenes: () => P.scenes,
     songs: () => P.songs,
+    sounds: () => P.sounds,
     textNotes,
     changed: (rebuild) => { markDirty(); if (rebuild) buildInspector(); },
     pickSpot: (cmd) => startPicking(cmd.scene, (x, y) => { cmd.x = x; cmd.y = y; }),

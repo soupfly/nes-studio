@@ -121,3 +121,5 @@ header button, header a, header label { white-space: nowrap; }
 #imppreview { image-rendering: pixelated; margin: 8px 0; max-width: 100%; background: repeating-conic-gradient(#444 0 25%, #333 0 50%) 0 0 / 16px 16px; }
 .impopts { margin: 6px 0; }
 #importpanel input[type=number] { width: 60px; }
+#sgraph { cursor: crosshair; border: 1px solid #3a3e47; margin-top: 6px; }
+.chip-playSound, .block-playSound > .block-head { background: #ff9ec4; }

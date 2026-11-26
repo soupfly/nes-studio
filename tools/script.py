@@ -24,6 +24,7 @@ A script is a list of commands (blocks in the editor):
   {"type": "wait", "frames": 30}                  pause (60 frames = 1 second)
   {"type": "playSong", "song": 0}                 play a song (left alone if already playing)
   {"type": "stopMusic"}                           stop the music
+  {"type": "playSound", "sound": 0}               play a sound effect
 
 Flags and variables are numbered; the project's "flags" and "variables"
 lists give them names. The bytecode matches the OP_ constants in
@@ -33,7 +34,8 @@ engine/main.s.
 import font
 
 (OP_END, OP_TEXT, OP_SET, OP_CLEAR, OP_IF, OP_JUMP, OP_SCENE, OP_WAIT, OP_MUSIC,
- OP_SETVAR, OP_ADDVAR, OP_SUBVAR, OP_IFVAR, OP_CHOICE, OP_MOVE, OP_FACE, OP_SHOW) = range(17)
+ OP_SETVAR, OP_ADDVAR, OP_SUBVAR, OP_IFVAR, OP_CHOICE, OP_MOVE, OP_FACE, OP_SHOW,
+ OP_SOUND) = range(18)
 PLAYER_ID = 0xFF
 DIRECTIONS = ("down", "up", "right", "left")     # engine FACE_ order
 MUSIC_STOP = 0xFF
@@ -44,10 +46,12 @@ MAX_COMMANDS = 200          # per script, counting nested blocks
 MAX_TEXT = 1000
 TESTS = ("==", "!=", "<", ">=", ">", "<=")   # ifVar tests, in engine order
 TYPES = ("text", "setFlag", "clearFlag", "if", "setVar", "changeVar", "ifVar", "choice",
-         "move", "face", "hideActor", "showActor", "scene", "wait", "playSong", "stopMusic")
+         "move", "face", "hideActor", "showActor", "scene", "wait", "playSong", "stopMusic",
+         "playSound")
 SIZES = {"text": 3, "setFlag": 2, "clearFlag": 2, "scene": 6, "wait": 2,
          "playSong": 2, "stopMusic": 2, "setVar": 3, "changeVar": 3,
-         "move": 6, "face": 3, "hideActor": 3, "showActor": 3}   # bytes of bytecode
+         "move": 6, "face": 3, "hideActor": 3, "showActor": 3,
+         "playSound": 2}   # bytes of bytecode
 NESTED = ("if", "ifVar", "choice")
 
 
@@ -152,6 +156,10 @@ def validate(cmds, where, ctx, depth=0):
             _num(c.get("y"), 8, max_y, w + ".y")
         elif t == "wait":
             _num(c.get("frames"), 1, 255, w + ".frames")
+        elif t == "playSound":
+            if ctx.get("sounds", 0) == 0:
+                raise ScriptError(f"{w}: the project has no sounds yet")
+            _num(c.get("sound"), 0, ctx["sounds"] - 1, w + ".sound")
         elif t == "playSong":
             if ctx.get("songs", 0) == 0:
                 raise ScriptError(f"{w}: the project has no songs yet")
@@ -292,6 +300,8 @@ def compile_script(cmds, name, texts, variables=(), owner=None):
                 lines.append(f"    .byte {OP_MUSIC}, {c['song']}")
             elif t == "stopMusic":
                 lines.append(f"    .byte {OP_MUSIC}, {MUSIC_STOP}")
+            elif t == "playSound":
+                lines.append(f"    .byte {OP_SOUND}, {c['sound']}")
 
     emit(cmds)
     lines.append(f"    .byte {OP_END}")

@@ -1,5 +1,5 @@
 {
-  "format": 7,
+  "format": 8,
   "name": "Demo",
   "palettes": {
     "bg": [
@@ -139,6 +139,108 @@
           "notes": ["", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
         }
       }
+    }
+  ],
+  "sounds": [
+    {
+      "name": "Apple",
+      "channel": "pulse",
+      "duty": 2,
+      "speed": 3,
+      "steps": [
+        {
+          "pitch": 60,
+          "volume": 12
+        },
+        {
+          "pitch": 64,
+          "volume": 12
+        },
+        {
+          "pitch": 67,
+          "volume": 12
+        },
+        {
+          "pitch": 72,
+          "volume": 11
+        },
+        {
+          "pitch": 72,
+          "volume": 8
+        },
+        {
+          "pitch": 72,
+          "volume": 5
+        },
+        {
+          "pitch": 72,
+          "volume": 2
+        }
+      ]
+    },
+    {
+      "name": "Cluck",
+      "channel": "noise",
+      "duty": 0,
+      "speed": 2,
+      "steps": [
+        {
+          "pitch": 4,
+          "volume": 10
+        },
+        {
+          "pitch": 6,
+          "volume": 8
+        },
+        {
+          "pitch": 0,
+          "volume": 0
+        },
+        {
+          "pitch": 3,
+          "volume": 9
+        },
+        {
+          "pitch": 5,
+          "volume": 6
+        },
+        {
+          "pitch": 7,
+          "volume": 3
+        }
+      ]
+    },
+    {
+      "name": "Bloop",
+      "channel": "pulse",
+      "duty": 1,
+      "speed": 2,
+      "steps": [
+        {
+          "pitch": 67,
+          "volume": 10
+        },
+        {
+          "pitch": 62,
+          "volume": 10
+        },
+        {
+          "pitch": 57,
+          "volume": 9
+        },
+        {
+          "pitch": 52,
+          "volume": 7
+        },
+        {
+          "pitch": 47,
+          "volume": 4
+        },
+        {
+          "pitch": 43,
+          "volume": 2
+        }
+      ]
     }
   ],
   "player": {
@@ -307,6 +409,10 @@
           "hidden": false,
           "script": [
             {
+              "type": "playSound",
+              "sound": 1
+            },
+            {
               "type": "text",
               "text": "Cluck cluck!"
             }
@@ -336,6 +442,10 @@
               "flag": 1,
               "then": [],
               "else": [
+                {
+                  "type": "playSound",
+                  "sound": 2
+                },
                 {
                   "type": "text",
                   "text": "The water looks cold and deep. Best not to swim."
@@ -459,6 +569,10 @@
                               "type": "changeVar",
                               "var": 0,
                               "amount": 1
+                            },
+                            {
+                              "type": "playSound",
+                              "sound": 0
                             },
                             {
                               "type": "text",
