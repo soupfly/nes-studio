@@ -61,6 +61,7 @@
       <button id="startscript" title="A script that runs each time this scene loads">Start script</button>
       <button id="renscene">Rename</button>
       <button id="delscene" class="danger">Delete</button>
+      <label>Size <select id="scenesize" title="Bigger scenes scroll; at most 8 screens"></select></label>
       <label>Music <select id="scenemusic"></select></label>
       <span id="picking">Choosing an arrival spot <button id="cancelpick">Cancel</button></span>
     </div>
@@ -75,7 +76,7 @@
       <label><input type="checkbox" id="grid" checked> Grid</label>
       <label><input type="checkbox" id="showsolid"> Show solid</label>
     </div>
-    <canvas id="scene" width="512" height="480"></canvas>
+    <div id="mapwrap"><canvas id="scene" width="512" height="480"></canvas></div>
     <p class="hint" id="modehint"></p>
     <div id="inspector"></div>
   </section>

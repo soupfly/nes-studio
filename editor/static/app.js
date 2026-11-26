@@ -12,7 +12,8 @@ const NES_RGB = [
   "#ffffff","#b6e1ff","#ced1ff","#e9c3ff","#ffbcff","#ffbdf4","#ffc6c3","#ffd59a",
   "#e9e681","#cef481","#b6fb9a","#a9fac3","#a9f0f4","#b8b8b8","#000000","#000000",
 ];
-const MAP_W = 32, MAP_H = 30, SCALE = 2, MAX_SPRITES = 60, SHEET_W = 12;
+const MAP_W = 32, MAP_H = 30, SCALE = 2, MAX_SPRITES = 60, SHEET_W = 12;  // MAP_W/H: one screen
+const MAX_SCREENS = 8;       // per scene: 1-4 across, 1-4 down, 8 at most
 const MAX_BG_TILES = 192;
 const WANDER_RANGE = 32;     // wanderers stay this close to where they start   // BG tiles 192-255 hold the text-box font
 const MAX_ACTORS = 8, MAX_EXITS = 16, MAX_TRIGGERS = 16, MAX_SCENES = 20, MAX_TEXT = 1000;
@@ -38,12 +39,17 @@ const ui = {
 };
 
 const cur = () => P.scenes[ui.scene];
+// A scene's size in tiles, and how far 16x16 things and 8x8 sprites can go.
+const sceneW = (s = cur()) => s.map[0].length;
+const sceneH = (s = cur()) => s.map.length;
+const limits = (s = cur()) => ({ maxX: sceneW(s) * 8 - 16, maxY: sceneH(s) * 8 - 17,
+                                 sprX: sceneW(s) * 8 - 8, sprY: sceneH(s) * 8 - 8 });
 
 const $ = (id) => document.getElementById(id);
 const rgb = (n) => NES_RGB[n & 0x3f];
 
 function setStatus(text) { $("status").textContent = text; }
-function markDirty() { dirty = true; setStatus("unsaved changes"); }
+function markDirty() { dirty = true; tileCache.clear(); setStatus("unsaved changes"); }
 
 // ---------------------------------------------------------------- drawing
 
@@ -55,18 +61,36 @@ function palColors(bank, palIndex) {
 
 function tileRows(bank, n) { return P.tiles[bank][n] || BLANK(); }
 
-function drawTile(ctx, bank, n, palIndex, px, py, scale, opts = {}) {
+// Each tile in each palette is drawn once into an 8x8 canvas and then copied;
+// any edit clears the cache (markDirty).
+const tileCache = new Map();
+
+function tileImage(bank, n, palIndex, opts) {
+  const key = `${bank}:${n}:${palIndex}:${opts.flipH ? 1 : 0}${opts.flipV ? 1 : 0}${opts.transparent ? 1 : 0}`;
+  let img = tileCache.get(key);
+  if (img) return img;
+  img = document.createElement("canvas");
+  img.width = img.height = 8;
+  const g = img.getContext("2d"), data = g.createImageData(8, 8);
   const rows = tileRows(bank, n);
-  const colors = palColors(bank, palIndex);
+  const colors = palColors(bank, palIndex).map((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)));
   for (let y = 0; y < 8; y++) {
     const row = rows[opts.flipV ? 7 - y : y];
     for (let x = 0; x < 8; x++) {
-      const v = +row[opts.flipH ? 7 - x : x];
+      const v = +row[opts.flipH ? 7 - x : x], o = (y * 8 + x) * 4;
       if (v === 0 && opts.transparent) continue;
-      ctx.fillStyle = colors[v];
-      ctx.fillRect(px + x * scale, py + y * scale, scale, scale);
+      [data.data[o], data.data[o + 1], data.data[o + 2]] = colors[v];
+      data.data[o + 3] = 255;
     }
   }
+  g.putImageData(data, 0, 0);
+  tileCache.set(key, img);
+  return img;
+}
+
+function drawTile(ctx, bank, n, palIndex, px, py, scale, opts = {}) {
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(tileImage(bank, n, palIndex, opts), px, py, 8 * scale, 8 * scale);
 }
 
 // Draw a 16x16 sprite made of tiles t, t+1, t+16, t+17.
@@ -83,23 +107,36 @@ const solidSet = () => new Set(P.solid);
 
 function drawScene() {
   const c = $("scene"), ctx = c.getContext("2d");
-  const s = cur();
-  for (let y = 0; y < MAP_H; y++)
-    for (let x = 0; x < MAP_W; x++)
+  const s = cur(), W = sceneW(s), H = sceneH(s);
+  if (c.width !== W * 8 * SCALE || c.height !== H * 8 * SCALE) {
+    c.width = W * 8 * SCALE;
+    c.height = H * 8 * SCALE;
+  }
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++)
       drawTile(ctx, "bg", s.map[y][x], s.attrs[y >> 1][x >> 1], x * 8 * SCALE, y * 8 * SCALE, SCALE);
+  if (W > MAP_W || H > MAP_H) {       // where the screens meet
+    ctx.strokeStyle = "rgba(255,255,255,.45)";
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    for (let x = MAP_W; x < W; x += MAP_W) { ctx.moveTo(x * 16 + .5, 0); ctx.lineTo(x * 16 + .5, c.height); }
+    for (let y = MAP_H; y < H; y += MAP_H) { ctx.moveTo(0, y * 16 + .5); ctx.lineTo(c.width, y * 16 + .5); }
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
 
   if ($("showsolid").checked) {
     const solid = solidSet();
     ctx.fillStyle = "rgba(255,40,40,.35)";
-    for (let y = 0; y < MAP_H; y++)
-      for (let x = 0; x < MAP_W; x++)
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++)
         if (solid.has(s.map[y][x])) ctx.fillRect(x * 16, y * 16, 16, 16);
   }
   if (ui.mode === "attrs") {
     ctx.font = "bold 12px monospace";
     ctx.fillStyle = "rgba(255,255,255,.85)";
-    for (let y = 0; y < 15; y++)
-      for (let x = 0; x < 16; x++)
+    for (let y = 0; y < H / 2; y++)
+      for (let x = 0; x < W / 2; x++)
         ctx.fillText(s.attrs[y][x], x * 32 + 3, y * 32 + 13);
   }
   if ($("grid").checked) {
@@ -383,13 +420,14 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 function sceneEdit(e, first) {
   const [px, py] = cellAt($("scene"), e, SCALE);      // NES pixels
   const tx = px >> 3, ty = py >> 3;
-  if (tx < 0 || ty < 0 || tx >= MAP_W || ty >= MAP_H) return;
+  if (tx < 0 || ty < 0 || tx >= sceneW() || ty >= sceneH()) return;
+  const lim = limits();
   const s = cur();
   const right = e.buttons === 2 || e.button === 2;
   if (ui.picking) {                    // choosing where the player arrives
     if (!first) return;
     const pk = ui.picking;
-    pk.set(clamp(px - 8, 0, 240), clamp(py - 8, 8, 223));
+    pk.set(clamp(px - 8, 0, lim.maxX), clamp(py - 8, 8, lim.maxY));
     ui.picking = null;
     ui.scene = pk.back.scene;
     ui.sel = pk.back.sel;
@@ -412,7 +450,7 @@ function sceneEdit(e, first) {
       const hit = spriteAt(px, py);
       if (right) { if (hit >= 0) { s.sprites.splice(hit, 1); markDirty(); drawScene(); } return; }
       if (s.sprites.length >= MAX_SPRITES) return setStatus(`at most ${MAX_SPRITES} sprites`);
-      s.sprites.push({ x: clamp(px - 4, 0, 248), y: clamp(py - 4, 0, 231),
+      s.sprites.push({ x: clamp(px - 4, 0, lim.sprX), y: clamp(py - 4, 0, lim.sprY),
                        tile: ui.tile.sprite, palette: ui.pal.sprite, flipH: false, flipV: false });
       markDirty(); drawScene();
       break;
@@ -422,7 +460,7 @@ function sceneEdit(e, first) {
       if (first && tile !== ui.tile.sprite)
         setStatus(`a player sheet must start in tile columns 0-${16 - SHEET_W}; kept tile ${tile}`);
       P.player = { tile, palette: ui.pal.sprite };
-      P.start = { scene: ui.scene, x: clamp(px - 8, 0, 240), y: clamp(py - 8, 8, 223) };
+      P.start = { scene: ui.scene, x: clamp(px - 8, 0, lim.maxX), y: clamp(py - 8, 8, lim.maxY) };
       markDirty(); redraw();
       break;
     }
@@ -430,8 +468,8 @@ function sceneEdit(e, first) {
       if (!first) {                    // dragging the selected actor
         if (ui.drag && ui.drag.kind === "actor") {
           const a = s.actors[ui.drag.i];
-          a.x = clamp(px - ui.drag.dx, 0, 240);
-          a.y = clamp(py - ui.drag.dy, 8, 223);
+          a.x = clamp(px - ui.drag.dx, 0, lim.maxX);
+          a.y = clamp(py - ui.drag.dy, 8, lim.maxY);
           markDirty(); drawScene();
         }
         return;
@@ -451,7 +489,7 @@ function sceneEdit(e, first) {
       if (s.sprites.length + 4 * (s.actors.length + 1) > MAX_SPRITES)
         return setStatus("no sprite slots left for another actor");
       if (ui.tile.sprite % 16 === 15) return setStatus("an actor's tile can't be in the last column");
-      s.actors.push({ name: `Actor ${s.actors.length + 1}`, x: clamp(px - 8, 0, 240), y: clamp(py - 8, 8, 223),
+      s.actors.push({ name: `Actor ${s.actors.length + 1}`, x: clamp(px - 8, 0, lim.maxX), y: clamp(py - 8, 8, lim.maxY),
                       tile: ui.tile.sprite, palette: ui.pal.sprite, sheet: false, facing: "down",
                       movement: "still", hidden: false, script: [{ type: "text", text: "" }] });
       ui.sel = { kind: "actor", i: s.actors.length - 1 };
@@ -554,6 +592,17 @@ function buildScenes() {
   });
   sel.value = ui.scene;
   $("picking").style.display = ui.picking ? "" : "none";
+  const size = $("scenesize");
+  size.innerHTML = "";
+  for (let down = 1; down <= 4; down++)
+    for (let across = 1; across <= 4; across++) {
+      if (across * down > MAX_SCREENS) continue;
+      const o = document.createElement("option");
+      o.value = `${across}x${down}`;
+      o.textContent = `${across} \u00d7 ${down} screen${across * down > 1 ? "s" : ""}`;
+      size.appendChild(o);
+    }
+  size.value = `${sceneW() / MAP_W}x${sceneH() / MAP_H}`;
   const m = $("scenemusic");
   m.innerHTML = '<option value="-1">keep what is playing</option><option value="-2">silence</option>' +
     P.songs.map((s, i) => `<option value="${i}">${esc(s.name)}</option>`).join("");
@@ -573,6 +622,54 @@ function setView(view) {
   $("viewmap").classList.toggle("on", !music);
   $("viewmusic").classList.toggle("on", music);
   if (music) buildMusicView(); else { stopPreview(); redraw(); }
+}
+
+// Change a scene's size in screens. New ground copies the scene's most used
+// tile; anything left outside a smaller scene is moved in or removed.
+function resizeScene(across, down) {
+  const s = cur(), W = across * MAP_W, H = down * MAP_H;
+  const oldW = sceneW(s), oldH = sceneH(s);
+  if (W === oldW && H === oldH) return;
+  if ((W < oldW || H < oldH) &&
+      !confirm(`Make "${s.name}" smaller? The map past the new edge is lost, and actors, exits and triggers there are moved in or removed.`)) {
+    buildScenes();
+    return;
+  }
+  const count = (rows) => {
+    const n = new Map();
+    for (const row of rows) for (const v of row) n.set(v, (n.get(v) || 0) + 1);
+    return [...n.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  };
+  const fillTile = count(s.map), fillPal = count(s.attrs);
+  s.map = Array.from({ length: H }, (_, y) => Array.from({ length: W }, (_, x) =>
+    (y < oldH && x < oldW) ? s.map[y][x] : fillTile));
+  s.attrs = Array.from({ length: H / 2 }, (_, y) => Array.from({ length: W / 2 }, (_, x) =>
+    (y < oldH / 2 && x < oldW / 2) ? s.attrs[y][x] : fillPal));
+  const lim = limits(s), me = ui.scene;
+  for (const a of s.actors) { a.x = clamp(a.x, 0, lim.maxX); a.y = clamp(a.y, 8, lim.maxY); }
+  for (const spr of s.sprites) { spr.x = clamp(spr.x, 0, lim.sprX); spr.y = clamp(spr.y, 0, lim.sprY); }
+  const fits = (r) => r.x < W && r.y < H;
+  for (const list of ["exits", "triggers"]) {
+    s[list] = s[list].filter(fits);
+    for (const r of s[list]) { r.w = Math.min(r.w, W - r.x); r.h = Math.min(r.h, H - r.y); }
+  }
+  // arrivals in this scene, from anywhere
+  if (P.start.scene === me) { P.start.x = clamp(P.start.x, 0, lim.maxX); P.start.y = clamp(P.start.y, 8, lim.maxY); }
+  const fix = (cmds, inThisScene) => cmds.forEach((c) => {
+    if ((c.type === "scene" && c.scene === me) || (c.type === "move" && inThisScene)) {
+      c.x = clamp(c.x, 0, lim.maxX); c.y = clamp(c.y, 8, lim.maxY);
+    }
+    if (c.type === "if" || c.type === "ifVar") { fix(c.then, inThisScene); fix(c.else, inThisScene); }
+    if (c.type === "choice") c.options.forEach((o) => fix(o.then, inThisScene));
+  });
+  P.scenes.forEach((sc, i) => {
+    for (const e of sc.exits) if (e.to === me) { e.toX = clamp(e.toX, 0, lim.maxX); e.toY = clamp(e.toY, 8, lim.maxY); }
+    for (const holder of [...sc.actors, ...sc.triggers]) fix(holder.script, i === me);
+    fix(sc.start, i === me);
+  });
+  ui.sel = null;
+  markDirty();
+  redraw();
 }
 
 function addScene() {
@@ -781,6 +878,7 @@ function wire() {
   $("addscene").onclick = addScene;
   $("startscript").onclick = () => { ui.sel = { kind: "start" }; redraw(); $("inspector").scrollIntoView({ block: "nearest" }); };
   $("scenemusic").onchange = (e) => { cur().music = +e.target.value; markDirty(); };
+  $("scenesize").onchange = (e) => { const [a, d] = e.target.value.split("x").map(Number); resizeScene(a, d); };
   $("mapper").onchange = (e) => { P.mapper = e.target.value; markDirty(); };
   $("viewmap").onclick = () => setView("map");
   $("viewmusic").onclick = () => setView("music");

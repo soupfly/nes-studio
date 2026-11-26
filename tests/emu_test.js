@@ -18,9 +18,21 @@ let allOk = true;
 
 const rd = (a) => nes.ram[a];
 const pos = () => `scene ${rd(5)} x ${rd(2)} y ${rd(3)}`;
-const row22 = 0x2000 + 22 * 32;
+// RAM addresses come from the build's labels file, next to the ROM
+const labels = {};
+for (const line of fs.readFileSync(path.join(path.dirname(romPath), "game.labels"), "utf8").split("\n")) {
+  const m = /^al ([0-9A-Fa-f]+) \.(\S+)/.exec(line);
+  if (m) labels[m[2]] = parseInt(m[1], 16);
+}
+// the nametable tile at text-box row r, screen column c ($0C-$0F camera, $10 box top)
+function boxCell(r, c) {
+  const camCol = Math.floor((rd(0x0C) + rd(0x0D) * 256) / 8);
+  const camRow = Math.floor((rd(0x0E) + rd(0x0F) * 256) / 8);
+  const row = (camRow + rd(0x10) + r) % 30, col = camCol + c;
+  return nes.ppuRead(0x2000 + (Math.floor(col / 32) % 2) * 0x400 + row * 32 + (col % 32));
+}
 const hex = (v) => v.toString(16).toUpperCase().padStart(2, "0");
-const boxText = () => `${hex(nes.ppuRead(row22 + 2))} ${hex(nes.ppuRead(row22 + 3))}`;
+const boxText = () => `${hex(boxCell(2, 2))} ${hex(boxCell(2, 3))}`;
 
 function check(name, ok, detail) {
   results.push(`${ok ? "PASS" : "FAIL"} ${name} (${detail})`);
@@ -68,7 +80,7 @@ check("elder blocks the way", rd(2) === 120 && rd(3) === 104, pos() + ", want x 
 hold({ A: true }, 2);
 hold({}, 25);
 check("A opens a text box", rd(6) !== 0, `in_text ${rd(6)}`);
-check("text box shows the text", boxText() === "C1 C8", `row 22 starts ${boxText()}, want C1 C8 (AH)`);
+check("text box shows the text", boxText() === "C1 C8", `text starts ${boxText()}, want C1 C8 (AH)`);
 const y0 = rd(3);
 hold({ down: true }, 10);
 check("player can't move while reading", rd(3) === y0, pos());
@@ -78,22 +90,22 @@ pressA();
 check("text box still open before the last page", rd(6) !== 0, `in_text ${rd(6)}`);
 pressA();
 check("last A closes the box", rd(6) === 0, `in_text ${rd(6)}`);
-check("scene is put back", nes.ppuRead(row22 + 2) === 6, `row 22 col 2 tile ${nes.ppuRead(row22 + 2)}, want 6`);
+check("scene is put back", boxCell(2, 2) === 6, `tile ${boxCell(2, 2)} where the text was, want 6`);
 
 // talking again: a choice. Variables are at $0328 ("apples" is the first).
-const cell = (row, col) => nes.ppuRead(0x2000 + row * 32 + col);
+
 hold({ A: true }, 2);
 hold({}, 25);
 check("flag changes what the elder says", rd(6) !== 0 && boxText() === "C2 C1", `text starts ${boxText()}, want C2 C1 (BA)`);
-check("choice shows the cursor on the first answer", cell(24, 3) === 0xF0 && cell(25, 3) === 0xC0,
-  `row 24 ${hex(cell(24, 3))} row 25 ${hex(cell(25, 3))}`);
+check("choice shows the cursor on the first answer", boxCell(4, 3) === 0xF0 && boxCell(5, 3) === 0xC0,
+  `row 24 ${hex(boxCell(4, 3))} row 25 ${hex(boxCell(5, 3))}`);
 hold({ A: true }, 2);           // "Yes please": the elder walks off for one
 hold({}, 22);
-check("elder walks off to fetch it", nes.ram[0x350] < 96, `elder y ${nes.ram[0x350]}`);
+check("elder walks off to fetch it", nes.ram[labels.act_y] < 96, `elder y ${nes.ram[labels.act_y]}`);
 hold({}, 80);
-check("choosing Yes adds an apple", nes.ram[0x328] === 1, `apples ${nes.ram[0x328]}`);
-check("text shows the variable", boxText() === "C8 C5" && cell(22, 24) === 0xDC,
-  `text starts ${boxText()}, column 24 ${hex(cell(22, 24))}, want C8 C5 and DC (1)`);
+check("choosing Yes adds an apple", nes.ram[labels.vars] === 1, `apples ${nes.ram[labels.vars]}`);
+check("text shows the variable", boxText() === "C8 C5" && boxCell(2, 24) === 0xDC,
+  `text starts ${boxText()}, column 24 ${hex(boxCell(2, 24))}, want C8 C5 and DC (1)`);
 if (process.argv[3]) savePPM(process.argv[3]);
 pressA();
 check("one-page text closes on A", rd(6) === 0, `in_text ${rd(6)}`);
@@ -101,51 +113,76 @@ hold({ A: true }, 2);
 hold({}, 25);
 hold({ down: true }, 2);
 hold({}, 6);
-check("down moves the cursor", cell(24, 3) === 0xC0 && cell(25, 3) === 0xF0,
-  `row 24 ${hex(cell(24, 3))} row 25 ${hex(cell(25, 3))}`);
+check("down moves the cursor", boxCell(4, 3) === 0xC0 && boxCell(5, 3) === 0xF0,
+  `row 24 ${hex(boxCell(4, 3))} row 25 ${hex(boxCell(5, 3))}`);
 hold({ A: true }, 2);
 hold({}, 40);
-check("No takes the other answer", nes.ram[0x328] === 1 && boxText() === "D3 D5",
-  `apples ${nes.ram[0x328]}, text starts ${boxText()}, want 1 and D3 D5 (SU)`);
+check("No takes the other answer", nes.ram[labels.vars] === 1 && boxText() === "D3 D5",
+  `apples ${nes.ram[labels.vars]}, text starts ${boxText()}, want 1 and D3 D5 (SU)`);
 pressA();
 
 hold({ down: true }, 100);
 check("door leads back to the garden", rd(5) === 0 && rd(3) >= 40 && rd(3) < 60, pos());
+hold({}, 15);                              // loading the bigger garden takes a few frames
 check("music keeps playing after text and scene changes", rd(8) === 0 && rd(9) !== 0, `song ${rd(8)} on ${rd(9)}`);
 // the chicken (garden actor 2) wanders near (40, 160); x at $0349, y at $0351
 let chickenMoved = false, chickenHome = true;
 function chicken() {
-  const x = nes.ram[0x349], y = nes.ram[0x351];
+  const x = nes.ram[labels.act_x + 1], y = nes.ram[labels.act_y + 1];
   if (x !== 40 || y !== 160) chickenMoved = true;
   if (Math.abs(x - 40) > 32 || Math.abs(y - 160) > 32) chickenHome = false;
 }
 hold({}, 2);
 
-hold({ right: true }, 160);
+// the garden is 2 screens across and 2 down; the camera follows
+const px = () => rd(0x02) + rd(0x0A) * 256, py = () => rd(0x03) + rd(0x0B) * 256;
+const camx = () => rd(0x0C) + rd(0x0D) * 256, camy = () => rd(0x0E) + rd(0x0F) * 256;
+const wpos = () => `scene ${rd(5)} x ${px()} y ${py()}, camera ${camx()},${camy()}`;
+// the nametable tile showing map tile (col, row)
+const mapCell = (col, row) => nes.ppuRead(0x2000 + (Math.floor(col / 32) % 2) * 0x400 + (row % 30) * 32 + (col % 32));
+
+hold({ right: true }, 400);                // right wall starts at x = 496
 chicken();
-check("walks right and stops at the wall", rd(2) === 227, pos() + ", want x 227");
+check("walks right across the garden to the far wall", px() === 483, wpos() + ", want x 483");
+check("camera follows to the right edge", camx() === 256 && camy() === 0, wpos());
+check("the far side of the map is drawn in", mapCell(62, 10) === 2 && mapCell(60, 10) === 1,
+  `tiles ${mapCell(62, 10)} ${mapCell(60, 10)} at map 62,10 and 60,10, want 2 1`);
 check("faces right", rd(4) === 2, `facing ${rd(4)}`);
 hold({}, 2);
 check("standing frame shows side tile", nes.ram[0x201] === 8, `tile ${nes.ram[0x201]}`);
-hold({ down: true }, 200);
+check("the screen shows the far wall", pixel(250, 100) === pixel(4, 4), `wall ${pixel(4, 4)} right edge ${pixel(250, 100)}`);
+
+hold({ down: true }, 420);                 // bottom wall starts at y = 448
 chicken();
-check("walks down and stops at the wall", rd(3) === 192, pos());
-hold({ up: true }, 20);
+check("walks down to the bottom wall", py() === 432, wpos() + ", want y 432");
+check("camera follows to the bottom edge", camy() === 240, wpos());
+check("the bottom of the map is drawn in", mapCell(60, 57) === 2 && mapCell(60, 50) === 1,
+  `tiles ${mapCell(60, 57)} ${mapCell(60, 50)} at map 60,57 and 60,50, want 2 1`);
+if (process.argv[3]) savePPM(process.argv[3]);
+
+hold({ up: true }, 52);                    // feet level with the lake (rows 38-49)
 hold({ left: true }, 3);
 check("left mirrors the sprite", rd(4) === 3 && (nes.ram[0x202] & 0x40) !== 0, `facing ${rd(4)} attr ${hex(nes.ram[0x202])}`);
-hold({ left: true }, 30);
-check("pond trigger shows its text", rd(6) !== 0 && rd(2) === 223 && boxText() === "D4 C8",
-  `${pos()}, text starts ${boxText()}, want x 223 and D4 C8 (TH)`);
+hold({ left: true }, 60);                  // the lake's right edge is at x = 448
+check("lake blocks the way", px() === 445, wpos() + ", want x 445");
+
+hold({ up: true }, 208);                   // back up to the pond's level, y 172
+hold({ left: true }, 260);                 // steps into the pond trigger at x 223 (and the box draws)
+check("pond trigger shows its text while scrolled", rd(6) !== 0 && px() === 223 && boxText() === "D4 C8" && camx() > 0,
+  `${wpos()}, text starts ${boxText()}, want x 223 and D4 C8 (TH)`);
 pressA();
-hold({ left: true }, 120);
-check("pond blocks the way", rd(2) === 221, pos() + ", want x 221");
+let fontLeft = 0;
+for (let c = 0; c < 32; c++) if (boxCell(2, c) >= 0xC0) fontLeft++;
+check("the map comes back after a scrolled text box", rd(6) === 0 && fontLeft === 0, `${fontLeft} text tiles left on the line`);
+hold({ left: true }, 120);                 // the pond spans x 160-223, y 144-191
+check("pond blocks the way", px() === 221, wpos() + ", want x 221");
 hold({ right: true }, 20);
 hold({ left: true }, 30);
 chicken();
 check("chicken wanders but stays near home", chickenMoved && chickenHome,
-  `moved ${chickenMoved}, stayed near ${chickenHome}, now ${nes.ram[0x349]},${nes.ram[0x351]}`);
-check("pond trigger only speaks once", rd(6) === 0 && rd(7) !== 0 && rd(2) === 221,
-  `${pos()}, in_text ${rd(6)} trigger ${rd(7)}`);
+  `moved ${chickenMoved}, stayed near ${chickenHome}, now ${nes.ram[labels.act_x + 1]},${nes.ram[labels.act_y + 1]}`);
+check("pond trigger only speaks once", rd(6) === 0 && rd(7) !== 0 && px() === 221,
+  `${wpos()}, in_text ${rd(6)} trigger ${rd(7)}`);
 
 console.log((allOk ? "PASS" : "FAIL") + "\n" + results.join("\n"));
 process.exit(allOk ? 0 : 1);

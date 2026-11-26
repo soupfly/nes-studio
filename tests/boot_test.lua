@@ -27,9 +27,27 @@ end
 
 local function rd(a) return memory.readbyte(a) end
 local function pos() return string.format("scene %d x %d y %d", rd(0x05), rd(0x02), rd(0x03)) end
-local row22 = 0x2000 + 22 * 32
+-- RAM addresses come from the build's labels file
+local labels = {}
+local here = debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$") or "."
+local lf = assert(io.open(os.getenv("BOOT_TEST_LABELS") or (here .. "/../projects/demo/build/game.labels")),
+                  "no labels file: build the demo first, or set BOOT_TEST_LABELS")
+for line in lf:lines() do
+  local addr, name = line:match("al (%x+) %.(%S+)")
+  if addr then labels[name] = tonumber(addr, 16) end
+end
+lf:close()
+-- the nametable tile at text-box row r, screen column c (the box sits where
+-- the camera is: $0C-$0F camera x, y; $10 the box's top screen row)
+local function box_cell(r, c)
+  local cam_col = math.floor((rd(0x0C) + rd(0x0D) * 256) / 8)
+  local cam_row = math.floor((rd(0x0E) + rd(0x0F) * 256) / 8)
+  local row = (cam_row + rd(0x10) + r) % 30
+  local col = cam_col + c
+  return ppu.readbyte(0x2000 + (math.floor(col / 32) % 2) * 0x400 + row * 32 + col % 32)
+end
 local function box_text()          -- first characters of the text box's first line
-  return string.format("%02X %02X", ppu.readbyte(row22 + 2), ppu.readbyte(row22 + 3))
+  return string.format("%02X %02X", box_cell(2, 2), box_cell(2, 3))
 end
 
 emu.speedmode("maximum")
@@ -65,8 +83,7 @@ check("elder blocks the way", rd(0x02) == 120 and rd(0x03) == 104, pos() .. ", w
 hold({ A = true }, 2)
 hold({}, 25)
 check("A opens a text box", rd(0x06) ~= 0, "in_text " .. rd(0x06))
-check("text box shows the text", ppu.readbyte(row22 + 2) == 0xC1 and ppu.readbyte(row22 + 3) == 0xC8,
-      string.format("row 22 starts %02X %02X, want C1 C8 (AH)", ppu.readbyte(row22 + 2), ppu.readbyte(row22 + 3)))
+check("text box shows the text", box_text() == "C1 C8", "text starts " .. box_text() .. ", want C1 C8 (AH)")
 check("player can't move while reading", (function()
   local y = rd(0x03); hold({ down = true }, 10); return rd(0x03) == y end)(), pos())
 gui.savescreenshotas(out .. "_text.png")
@@ -77,24 +94,24 @@ press_a()                                  -- page 3
 check("text box still open before the last page", rd(0x06) ~= 0, "in_text " .. rd(0x06))
 press_a()                                  -- close
 check("last A closes the box", rd(0x06) == 0, "in_text " .. rd(0x06))
-check("scene is put back", ppu.readbyte(row22 + 2) == 6, string.format("row 22 col 2 tile %d, want 6", ppu.readbyte(row22 + 2)))
+check("scene is put back", box_cell(2, 2) == 6, string.format("tile %d where the text was, want 6", box_cell(2, 2)))
 
 -- talking again takes the other branch of the elder's "if met elder" block:
 -- a choice. Variables are at $0328 ("apples" is the first).
-local function cell(row, col) return ppu.readbyte(0x2000 + row * 32 + col) end
+
 hold({ A = true }, 2)
 hold({}, 25)
 check("flag changes what the elder says", rd(0x06) ~= 0 and box_text() == "C2 C1",
       "text starts " .. box_text() .. ", want C2 C1 (BA)")
-check("choice shows the cursor on the first answer", cell(24, 3) == 0xF0 and cell(25, 3) == 0xC0,
-      string.format("row 24 %02X row 25 %02X", cell(24, 3), cell(25, 3)))
+check("choice shows the cursor on the first answer", box_cell(4, 3) == 0xF0 and box_cell(5, 3) == 0xC0,
+      string.format("row 24 %02X row 25 %02X", box_cell(4, 3), box_cell(5, 3)))
 hold({ A = true }, 2)                -- "Yes please": the elder walks off for one
 hold({}, 22)
-check("elder walks off to fetch it", rd(0x350) < 96, "elder y " .. rd(0x350))
+check("elder walks off to fetch it", rd(labels.act_y) < 96, "elder y " .. rd(labels.act_y))
 hold({}, 80)
-check("choosing Yes adds an apple", rd(0x328) == 1, "apples " .. rd(0x328))
-check("text shows the variable", box_text() == "C8 C5" and cell(22, 24) == 0xDC,
-      string.format("text starts %s, column 24 %02X, want C8 C5 and DC (1)", box_text(), cell(22, 24)))
+check("choosing Yes adds an apple", rd(labels.vars) == 1, "apples " .. rd(labels.vars))
+check("text shows the variable", box_text() == "C8 C5" and box_cell(2, 24) == 0xDC,
+      string.format("text starts %s, column 24 %02X, want C8 C5 and DC (1)", box_text(), box_cell(2, 24)))
 press_a()
 check("one-page text closes on A", rd(0x06) == 0, "in_text " .. rd(0x06))
 
@@ -102,58 +119,83 @@ hold({ A = true }, 2)                -- ask again and pick "No thanks"
 hold({}, 25)
 hold({ down = true }, 2)
 hold({}, 6)
-check("down moves the cursor", cell(24, 3) == 0xC0 and cell(25, 3) == 0xF0,
-      string.format("row 24 %02X row 25 %02X", cell(24, 3), cell(25, 3)))
+check("down moves the cursor", box_cell(4, 3) == 0xC0 and box_cell(5, 3) == 0xF0,
+      string.format("row 24 %02X row 25 %02X", box_cell(4, 3), box_cell(5, 3)))
 hold({ A = true }, 2)
 hold({}, 40)
-check("No takes the other answer", rd(0x328) == 1 and box_text() == "D3 D5",
-      string.format("apples %d, text starts %s, want 1 and D3 D5 (SU)", rd(0x328), box_text()))
+check("No takes the other answer", rd(labels.vars) == 1 and box_text() == "D3 D5",
+      string.format("apples %d, text starts %s, want 1 and D3 D5 (SU)", rd(labels.vars), box_text()))
 press_a()
 
 -- back out through the door in the south wall
 hold({ down = true }, 100)
 check("door leads back to the garden", rd(0x05) == 0 and rd(0x03) >= 40 and rd(0x03) < 60, pos())
+hold({}, 15)                         -- loading the bigger garden takes a few frames
 check("music keeps playing after text and scene changes", rd(0x08) == 0 and rd(0x09) ~= 0,
       string.format("song %d on %d", rd(0x08), rd(0x09)))
 -- the chicken (garden actor 2) wanders near (40, 160); x at $0349, y at $0351
 local chicken_moved, chicken_home = false, true
 local function chicken()
-  local x, y = rd(0x349), rd(0x351)
+  local x, y = rd(labels.act_x + 1), rd(labels.act_y + 1)
   if x ~= 40 or y ~= 160 then chicken_moved = true end
   if math.abs(x - 40) > 32 or math.abs(y - 160) > 32 then chicken_home = false end
 end
 hold({}, 2)
 
--- collision in the garden
-hold({ right = true }, 160)          -- right wall starts at x = 240
+-- the garden is 2 screens across and 2 down; the camera follows
+local function px() return rd(0x02) + rd(0x0A) * 256 end
+local function py() return rd(0x03) + rd(0x0B) * 256 end
+local function camx() return rd(0x0C) + rd(0x0D) * 256 end
+local function camy() return rd(0x0E) + rd(0x0F) * 256 end
+local function wpos() return string.format("scene %d x %d y %d, camera %d,%d", rd(0x05), px(), py(), camx(), camy()) end
+-- the nametable tile showing map tile (col, row)
+local function map_cell(col, row)
+  return ppu.readbyte(0x2000 + (math.floor(col / 32) % 2) * 0x400 + (row % 30) * 32 + col % 32)
+end
+
+hold({ right = true }, 400)          -- right wall starts at x = 496
 chicken()
-check("walks right and stops at the wall", rd(0x02) == 227, pos() .. ", want x 227")
+check("walks right across the garden to the far wall", px() == 483, wpos() .. ", want x 483")
+check("camera follows to the right edge", camx() == 256 and camy() == 0, wpos())
+check("the far side of the map is drawn in", map_cell(62, 10) == 2 and map_cell(60, 10) == 1,
+      string.format("tiles %d %d at map 62,10 and 60,10, want 2 1", map_cell(62, 10), map_cell(60, 10)))
 check("faces right", rd(0x04) == 2, "facing " .. rd(0x04))
 hold({}, 2)
 check("standing frame shows side tile", rd(0x0201) == 8, "tile " .. rd(0x0201))
 
-hold({ down = true }, 200)           -- bottom wall starts at y = 208
+hold({ down = true }, 420)           -- bottom wall starts at y = 448
 chicken()
-check("walks down and stops at the wall", rd(0x03) == 192, pos())
+check("walks down to the bottom wall", py() == 432, wpos() .. ", want y 432")
+check("camera follows to the bottom edge", camy() == 240, wpos())
+check("the bottom of the map is drawn in", map_cell(60, 57) == 2 and map_cell(60, 50) == 1,
+      string.format("tiles %d %d at map 60,57 and 60,50, want 2 1", map_cell(60, 57), map_cell(60, 50)))
 
-hold({ up = true }, 20)              -- feet now level with the pond
+hold({ up = true }, 52)              -- feet level with the lake (rows 38-49)
 hold({ left = true }, 3)
 check("left mirrors the sprite", rd(0x04) == 3 and math.floor(rd(0x0202) / 64) % 2 == 1,
       string.format("facing %d attr %02X", rd(0x04), rd(0x0202)))
-hold({ left = true }, 30)            -- steps into the pond trigger at x 223
-check("pond trigger shows its text", rd(0x06) ~= 0 and rd(0x02) == 223 and box_text() == "D4 C8",
-      pos() .. ", text starts " .. box_text() .. ", want x 223 and D4 C8 (TH)")
+hold({ left = true }, 60)            -- the lake's right edge is at x = 448
+check("lake blocks the way", px() == 445, wpos() .. ", want x 445")
+
+hold({ up = true }, 208)             -- back up to the pond's level, y 172
+hold({ left = true }, 260)           -- steps into the pond trigger at x 223 (and the box draws)
+check("pond trigger shows its text while scrolled", rd(0x06) ~= 0 and px() == 223 and box_text() == "D4 C8"
+        and camx() > 0, wpos() .. ", text starts " .. box_text() .. ", want x 223 and D4 C8 (TH)")
 press_a()
-hold({ left = true }, 120)           -- pond spans x 160-223, y 144-191
-check("pond blocks the way", rd(0x02) == 221, pos() .. ", want x 221")
+local font_left = 0
+for c = 0, 31 do if box_cell(2, c) >= 0xC0 then font_left = font_left + 1 end end
+check("the map comes back after a scrolled text box", rd(0x06) == 0 and font_left == 0,
+      string.format("%d text tiles left on the line", font_left))
+hold({ left = true }, 120)           -- the pond spans x 160-223, y 144-191
+check("pond blocks the way", px() == 221, wpos() .. ", want x 221")
 hold({ right = true }, 20)
 hold({ left = true }, 30)
 chicken()
 check("chicken wanders but stays near home", chicken_moved and chicken_home,
       string.format("moved %s, stayed near %s, now %d,%d", tostring(chicken_moved),
-                    tostring(chicken_home), rd(0x349), rd(0x351)))
-check("pond trigger only speaks once", rd(0x06) == 0 and rd(0x07) ~= 0 and rd(0x02) == 221,
-      pos() .. string.format(", in_text %d trigger %d", rd(0x06), rd(0x07)))
+                    tostring(chicken_home), rd(labels.act_x + 1), rd(labels.act_y + 1)))
+check("pond trigger only speaks once", rd(0x06) == 0 and rd(0x07) ~= 0 and px() == 221,
+      wpos() .. string.format(", in_text %d trigger %d", rd(0x06), rd(0x07)))
 
 emu.speedmode("normal")
 gui.savescreenshotas(out .. ".png")

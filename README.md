@@ -58,9 +58,10 @@ node tests/emu_test.js projects/demo/build/game.nes
 ```
 
 Play through the demo ROM in FCEUX: check the music's first notes, walk
-into the house (and its song), read the elder's text twice (checking the
-flag changes it), walk back out, set off the pond's trigger once, and bump
-into the walls and pond. Run it on both cartridges with
+into the house (and its song), read the elder's text, take an apple, walk
+back out, cross the 2x2-screen garden to its far corner (checking the camera
+and the map drawn in as it scrolls), get stopped by the lake, set off the
+pond's trigger once while scrolled, and bump into the pond. Run it on both cartridges with
 `python3 tools/build.py projects/demo --mapper uxrom` (or `nrom`) first (writes
 `boot_test.txt` with PASS/FAIL lines, `boot_test.png` and
 `boot_test_text.png`):
@@ -87,7 +88,13 @@ fceux --loadlua tests/boot_test.lua projects/demo/build/game.nes
 | `editor/static/emu.js` | The built-in NES emulator (also runs in Node) |
 | `editor/static/player.js` | The Play window: picture, keys and sound |
 | `editor/static/blocks.js` | The drag-and-drop block editor |
-| `engine/main.s` | The NES runtime (6502 assembly): movement, scenes, scripts, text, music |
+| `engine/main.s` | The NES runtime (6502 assembly): start-up, main loop, VRAM updates, scene loading |
+| `engine/scroll.s` | Camera, drawing map columns and rows in as it moves, colour areas |
+| `engine/player.s` | Moving the player, collisions, sprites on screen, exits, triggers, talking |
+| `engine/actors.s` | Actors (wandering, walking) and the scene's sprites |
+| `engine/text.s` | Text boxes, numbers in text, choice menus |
+| `engine/script.s` | The script interpreter |
+| `engine/music.s` | The music player |
 | `engine/nrom.cfg` | ld65 memory map for NROM-256 (32 KB PRG + 8 KB CHR) |
 | `projects/demo/` | Example project |
 
@@ -95,6 +102,11 @@ fceux --loadlua tests/boot_test.lua projects/demo/build/game.nes
 
 - **Scenes:** pick one from the scene bar above the map, or add, rename and
   delete them there. **Player start** sets which scene the game begins in.
+- **Size:** a scene can be 1-4 screens across and 1-4 down (8 screens at
+  most). Bigger scenes scroll smoothly in every direction with the camera
+  following the player; the editor shows the screen edges as dashed lines.
+  Making a scene smaller moves actors, sprites and arrival spots inside it
+  and drops exits and triggers that no longer fit.
 - **Actors** are 16x16 characters or objects. The player can't walk through
   them; facing one and pressing **A** runs its script. Select one to set:
   - **Name**, used by script blocks.
@@ -124,7 +136,7 @@ palette into the script (or click one to add it at the end), drag the
 
 | Block | What it does |
 | --- | --- |
-| Show text | Opens a text box. Word-wrapped, 3 lines of 28 capitals per page; a blank line starts a new page and **A** turns pages. Write `{name}` to show a variable's value. |
+| Show text | Opens a text box across the bottom of the screen. Word-wrapped, 3 lines of 28 capitals per page; a blank line starts a new page and **A** turns pages. Write `{name}` to show a variable's value. |
 | Set flag / Clear flag | Turns a named on/off flag on or off. Flags start off; pick **+ new flag...** to make one (up to 64). |
 | If flag is set | Runs the blocks under *then* if the flag is on, otherwise the ones under *otherwise*. Can be nested. |
 | Set variable | Sets a variable to a number from 0 to 255. Pick **+ new variable...** to make one (up to 32). |
@@ -197,8 +209,22 @@ check in FCEUX or on hardware. It also runs in Node, where
 - A background palette covers a 16x16 pixel area.
 - 64 sprites on screen; the 16x16 player uses 4 and each actor 4, and plain
   sprites share the rest. The NES shows only 8 per scanline.
-- Up to 100 scenes (about 20 fit in NROM, 90 in UxROM), 8 actors, 16 exits
-  and 16 triggers per scene, 64 flags, 32 variables and 32 songs.
+- Up to 100 scenes, 8 actors, 16 exits and 16 triggers per scene, 64 flags,
+  32 variables and 32 songs. A one-screen scene takes about 1.3 KB and an
+  8-screen one about 10 KB, so NROM fits roughly 20 small scenes and UxROM
+  seven banks of them (each scene must fit in one 16 KB bank).
+
+## How scrolling works
+
+The NES has video memory for two screens side by side (64 x 30 tiles). The
+engine keeps the part of the map around the camera there, wrapping both
+ways, and draws in the next column or row of tiles (with its colour areas)
+during vblank as the camera crosses each 8-pixel line, at most one a frame.
+Moving up and down, the row being replaced can show for a frame in the top
+or bottom 8 pixels, which TVs, FCEUX and the editor's player all hide.
+Positions are 16-bit world pixels throughout (`engine/scroll.s`,
+`engine/player.s`). Big scenes take a few frames to load, while the screen
+is blank.
 
 ## The player
 
@@ -228,5 +254,5 @@ walls as in most top-down games. **Show solid** marks walls on the scene.
 5. **Done:** UxROM cartridges for bigger games; songs with a tracker editor.
 6. **Done:** play the game inside the editor.
 
-Ideas for later: scrolling scenes bigger than one screen, sound effects,
-sprite flicker handling, a platformer scene type, and an undo button.
+Ideas for later: PNG import, sound effects, sprite flicker handling, a
+platformer scene type, and an undo button.

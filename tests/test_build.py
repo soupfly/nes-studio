@@ -26,17 +26,38 @@ class EncodeTests(unittest.TestCase):
         self.assertEqual(len(build.encode_chr(p)), 8192)
         self.assertEqual(len(build.encode_palette(p)), 32)
         garden = p["scenes"][0]
-        self.assertEqual(len(build.encode_nametable(garden)), 1024)
-        self.assertEqual(len(build.encode_sprites(garden)), 1 + 4 * len(garden["sprites"]))
-        self.assertEqual(len(build.encode_exits(garden)), 1 + 7 * len(garden["exits"]))
+        self.assertEqual(project.scene_size(garden), (64, 60))
+        self.assertEqual(len(build.encode_map(garden)), 64 * 60)
+        self.assertEqual(len(build.encode_areas(garden)), 32 * 30)
+        self.assertEqual(len(build.encode_sprites(garden)), 1 + 6 * len(garden["sprites"]))
+        self.assertEqual(len(build.encode_exits(garden)), 1 + 9 * len(garden["exits"]))
 
-    def test_attribute_packing(self):
-        scene = project.default_project()["scenes"][0]
-        scene["attrs"] = [[0] * 16 for _ in range(15)]
-        scene["attrs"][0][1] = 1      # top-right of first 32x32 block
-        scene["attrs"][1][0] = 2      # bottom-left
-        nt = build.encode_nametable(scene)
-        self.assertEqual(nt[960], (1 << 2) | (2 << 4))
+    def test_scene_sizes(self):
+        def scene_of(across, down):
+            p = project.default_project()
+            w, h = 32 * across, 30 * down
+            p["scenes"][1]["map"] = [[6] * w for _ in range(h)]
+            p["scenes"][1]["attrs"] = [[1] * (w // 2) for _ in range(h // 2)]
+            return p
+        project.validate(scene_of(4, 2))                       # 8 screens: fine
+        project.validate(scene_of(1, 4))
+        for across, down in ((4, 3), (5, 1)):                 # 12 screens, 5 across
+            with self.assertRaises(project.ProjectError, msg=(across, down)):
+                project.validate(scene_of(across, down))
+        p = scene_of(1, 1)
+        p["scenes"][1]["map"][0].append(6)                     # ragged rows
+        with self.assertRaises(project.ProjectError):
+            project.validate(p)
+
+    def test_positions_follow_scene_size(self):
+        p = project.default_project()                          # the garden is 64 x 60
+        p["scenes"][0]["actors"][1].update(x=480, y=420)       # inside the garden
+        project.validate(p)
+        p["scenes"][1]["exits"][0].update(toX=483, toY=431)    # into the garden's far corner
+        project.validate(p)
+        p["scenes"][1]["actors"][0].update(x=300)              # the house is one screen
+        with self.assertRaises(project.ProjectError):
+            project.validate(p)
 
     def test_save_round_trip(self):
         p = project.default_project()
@@ -293,13 +314,13 @@ class EncodeTests(unittest.TestCase):
                 {"type": "showActor", "actor": "self"}]
         script.validate(cmds, "s", {"actors": 2, "self": 1})
         lines = script.compile_script(cmds, "s", [], owner=1)
-        self.assertEqual(lines[1:6], [
-            f"    .byte {script.OP_MOVE}, {script.PLAYER_ID}, 16, 32",
-            f"    .byte {script.OP_MOVE}, 1, 40, 48",
+        self.assertEqual(lines[1:8], [
+            f"    .byte {script.OP_MOVE}, {script.PLAYER_ID}", "    .word 16, 32",
+            f"    .byte {script.OP_MOVE}, 1", "    .word 40, 48",
             f"    .byte {script.OP_FACE}, 1, {script.DIRECTIONS.index('left')}",
             f"    .byte {script.OP_SHOW}, 0, 0",
             f"    .byte {script.OP_SHOW}, 1, 1"])
-        self.assertEqual(script.size(cmds), 4 + 4 + 3 + 3 + 3 + 1)
+        self.assertEqual(script.size(cmds), 6 + 6 + 3 + 3 + 3 + 1)
 
     def test_rejects_bad_movement_blocks(self):
         ctx = {"actors": 1, "self": None}
@@ -324,7 +345,7 @@ class EncodeTests(unittest.TestCase):
         p["scenes"][0]["start"] = [{"type": "hideActor", "actor": 1}]
         inc, _, _ = build.scenes_inc(p, "nrom")
         # chicken: x 40, y 160, tile 36, palette 3, flags wander (2), facing right (2)
-        self.assertIn("    .byte 40, 160, 36, 3, 2, 2", inc)
+        self.assertIn("    .word 40, 160\n    .byte 36, 3, 2, 2", inc)
         self.assertIn("scene0_start:", inc)
         self.assertIn("scene_start_lo: .lobytes scene0_start, scene1_start", inc)
         self.assertIn(f"    .byte {script.OP_SHOW}, 1, 0", inc)

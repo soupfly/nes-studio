@@ -22,7 +22,9 @@ A project is one JSON file:
     "start":  {"scene": scene number, "x", "y"},
     "scenes": [
       {
-        "name":    "Garden",
+        "name":    "Garden",           (a scene's size comes from its map: 32, 64,
+                                        96 or 128 tiles wide and 30, 60, 90 or
+                                        120 tall, at most 8 screens in all)
         "music":   song number to play here, -1 to keep what's playing, -2 for silence,
         "map":     30 rows x 32 BG tile numbers,
         "attrs":   15 rows x 16 BG palette numbers (one per 16x16 area),
@@ -66,8 +68,21 @@ FORMAT = 7
 MOVEMENTS = ("still", "wander")
 MAPPERS = ("auto", "nrom", "uxrom")
 MUSIC_KEEP, MUSIC_STOP = -1, -2
-MAP_W, MAP_H = 32, 30
+MAP_W, MAP_H = 32, 30           # one screen, in tiles
 ATTR_W, ATTR_H = 16, 15
+MAX_SCREENS_ACROSS = MAX_SCREENS_DOWN = 4
+MAX_SCREENS = 8                 # what fits in one 16 KB bank
+
+
+def scene_size(scene):
+    """(width, height) of a scene in tiles."""
+    return len(scene["map"][0]), len(scene["map"])
+
+
+def pos_limits(scene):
+    """Largest x and y a 16x16 player or actor can have in a scene."""
+    w, h = scene_size(scene)
+    return w * 8 - 16, h * 8 - 17
 MAX_TILES = 256
 MAX_BG_TILES = font.FONT_BASE
 MAX_SPRITES = 60          # OAM slots 0-3 belong to the player
@@ -159,9 +174,10 @@ def player_sheet_tiles(base):
     return [base + row * 16 + i for row in (0, 1) for i in range(SHEET_W)]
 
 
-def _player_pos(x, y, where):
-    _int(x, 0, 240, where + ".x")
-    _int(y, 8, 223, where + ".y")
+def _player_pos(x, y, where, scene=None):
+    max_x, max_y = pos_limits(scene) if scene else (240, 223)
+    _int(x, 0, max_x, where + ".x")
+    _int(y, 8, max_y, where + ".y")
 
 
 def _script(cmds, where, p, scene=None, owner=None):
@@ -170,16 +186,19 @@ def _script(cmds, where, p, scene=None, owner=None):
             "flags": len(p["flags"]), "variables": len(p["variables"]),
             "variable_names": p["variables"], "scenes": len(p["scenes"]),
             "songs": len(p["songs"]),
-            "actors": len(scene["actors"]) if scene else 0, "self": owner})
+            "actors": len(scene["actors"]) if scene else 0, "self": owner,
+            "limits": pos_limits(scene) if scene else (240, 223),
+            "scene_limits": [pos_limits(sc) for sc in p["scenes"]]})
     except script.ScriptError as e:
         raise ProjectError(str(e)) from None
 
 
-def _rect(r, where):
-    _int(r["x"], 0, MAP_W - 1, where + ".x")
-    _int(r["y"], 0, MAP_H - 1, where + ".y")
-    _int(r["w"], 1, MAP_W - r["x"], where + ".w")
-    _int(r["h"], 1, MAP_H - r["y"], where + ".h")
+def _rect(r, where, scene):
+    w, h = scene_size(scene)
+    _int(r["x"], 0, w - 1, where + ".x")
+    _int(r["y"], 0, h - 1, where + ".y")
+    _int(r["w"], 1, w - r["x"], where + ".w")
+    _int(r["h"], 1, h - r["y"], where + ".h")
 
 
 def _validate_scene(s, i, p):
@@ -188,13 +207,23 @@ def _validate_scene(s, i, p):
     if not isinstance(s.get("name"), str):
         raise ProjectError(f"{w}.name: expected text")
     _int(s.get("music"), MUSIC_STOP, len(p["songs"]) - 1, w + ".music")
-    if len(s["map"]) != MAP_H or any(len(r) != MAP_W for r in s["map"]):
-        raise ProjectError(f"{w}.map must be {MAP_H} rows of {MAP_W}")
+    if not isinstance(s.get("map"), list) or not s["map"] or \
+            not all(isinstance(r, list) for r in s["map"]):
+        raise ProjectError(f"{w}.map: expected rows of tile numbers")
+    width, height = len(s["map"][0]), len(s["map"])
+    across, down = width // MAP_W, height // MAP_H
+    if (width % MAP_W or height % MAP_H or not 1 <= across <= MAX_SCREENS_ACROSS
+            or not 1 <= down <= MAX_SCREENS_DOWN or any(len(r) != width for r in s["map"])):
+        raise ProjectError(f"{w}.map: a scene is 1-4 screens across ({MAP_W} tiles each) "
+                           f"and 1-4 down ({MAP_H} tiles each), got {width}x{height}")
+    if across * down > MAX_SCREENS:
+        raise ProjectError(f"{w}.map: at most {MAX_SCREENS} screens in a scene, "
+                           f"got {across}x{down}")
     for y, row in enumerate(s["map"]):
         for x, t in enumerate(row):
             _int(t, 0, MAX_BG_TILES - 1, f"{w}.map[{y}][{x}]")
-    if len(s["attrs"]) != ATTR_H or any(len(r) != ATTR_W for r in s["attrs"]):
-        raise ProjectError(f"{w}.attrs must be {ATTR_H} rows of {ATTR_W}")
+    if len(s["attrs"]) != height // 2 or any(len(r) != width // 2 for r in s["attrs"]):
+        raise ProjectError(f"{w}.attrs must be {height // 2} rows of {width // 2}")
     for y, row in enumerate(s["attrs"]):
         for x, a in enumerate(row):
             _int(a, 0, 3, f"{w}.attrs[{y}][{x}]")
@@ -205,13 +234,13 @@ def _validate_scene(s, i, p):
         raise ProjectError(f"{w}: too many sprites ({len(sprites)} sprites + 4 per actor "
                            f"x {len(actors)} actors is over {MAX_SPRITES})")
     for j, spr in enumerate(sprites):
-        _int(spr["x"], 0, 255, f"{w}.sprites[{j}].x")
-        _int(spr["y"], 0, 239, f"{w}.sprites[{j}].y")
+        _int(spr["x"], 0, width * 8 - 8, f"{w}.sprites[{j}].x")
+        _int(spr["y"], 0, height * 8 - 1, f"{w}.sprites[{j}].y")
         _int(spr["tile"], 0, MAX_TILES - 1, f"{w}.sprites[{j}].tile")
         _int(spr["palette"], 0, 3, f"{w}.sprites[{j}].palette")
     for j, a in enumerate(actors):
         aw = f"{w}.actors[{j}]"
-        _player_pos(a["x"], a["y"], aw)
+        _player_pos(a["x"], a["y"], aw, s)
         if not isinstance(a.get("name"), str):
             raise ProjectError(f"{aw}.name: expected text")
         _int(a["tile"], 0, MAX_TILES - 1, aw + ".tile")
@@ -235,12 +264,12 @@ def _validate_scene(s, i, p):
         _script(a.get("script"), aw + ".script", p, s, j)
     for j, e in enumerate(_list(s.get("exits"), f"{w}.exits", MAX_EXITS)):
         ew = f"{w}.exits[{j}]"
-        _rect(e, ew)
+        _rect(e, ew, s)
         _int(e["to"], 0, scene_count - 1, ew + ".to")
-        _player_pos(e["toX"], e["toY"], ew + ".to")
+        _player_pos(e["toX"], e["toY"], ew + ".to", p["scenes"][e["to"]])
     for j, t in enumerate(_list(s.get("triggers"), f"{w}.triggers", MAX_TRIGGERS)):
         tw = f"{w}.triggers[{j}]"
-        _rect(t, tw)
+        _rect(t, tw, s)
         _script(t.get("script"), tw + ".script", p, s)
     _script(s.get("start"), f"{w}.start", p, s)
 
@@ -297,7 +326,7 @@ def validate(p):
 
     st = p["start"]
     _int(st["scene"], 0, len(scenes) - 1, "start.scene")
-    _player_pos(st["x"], st["y"], "start")
+    _player_pos(st["x"], st["y"], "start", scenes[st["scene"]])
     return p
 
 
@@ -392,23 +421,26 @@ def _actor(name, x, y, tile, palette, script, **more):
     return a
 
 
-def _blank_scene(name, fill):
-    return {"name": name, "map": [[fill] * MAP_W for _ in range(MAP_H)],
-            "attrs": [[0] * ATTR_W for _ in range(ATTR_H)],
+def _blank_scene(name, fill, across=1, down=1):
+    w, h = MAP_W * across, MAP_H * down
+    return {"name": name, "map": [[fill] * w for _ in range(h)],
+            "attrs": [[0] * (w // 2) for _ in range(h // 2)],
             "sprites": [], "actors": [], "exits": [], "triggers": [], "music": MUSIC_KEEP,
             "start": []}
 
 
 def _walls(scene, door_top, door_bottom):
-    """Brick border 2 tiles wide (4 at top and bottom) with 4-tile door gaps."""
-    for y in range(MAP_H):
-        for x in range(MAP_W):
-            if y < 4 or y >= 26 or x < 2 or x >= 30:
-                door = 14 <= x <= 17 and ((door_top and y < 4) or (door_bottom and y >= 26))
+    """Brick border 2 tiles wide (4 at top and bottom) with 4-tile door gaps
+    at columns 14-17."""
+    w, h = scene_size(scene)
+    for y in range(h):
+        for x in range(w):
+            if y < 4 or y >= h - 4 or x < 2 or x >= w - 2:
+                door = 14 <= x <= 17 and ((door_top and y < 4) or (door_bottom and y >= h - 4))
                 scene["map"][y][x] = 5 if door else 2
-    for y in range(ATTR_H):
-        for x in range(ATTR_W):
-            if x in (0, 15) or y in (0, 1, 13, 14):
+    for y in range(h // 2):
+        for x in range(w // 2):
+            if x in (0, w // 2 - 1) or y in (0, 1, h // 2 - 2, h // 2 - 1):
                 scene["attrs"][y][x] = 1
 
 
@@ -441,16 +473,18 @@ def default_project(name="Demo"):
         "12222221", "01222210", "00122100", "00011000"]
     place_sheet(sprite, 32, [ELDER, SIGN, CHICKEN])   # elder 32, sign 34, chicken 36
 
-    garden = _blank_scene("Garden", 1)
+    garden = _blank_scene("Garden", 1, across=2, down=2)    # 64 x 60 tiles, scrolls
     _walls(garden, door_top=True, door_bottom=False)
-    for y in range(18, 24):
-        for x in range(20, 28):
-            garden["map"][y][x] = 3
-    for x, y in ((6, 6), (9, 8), (12, 20), (24, 9), (15, 13)):
+    for x0, y0, x1, y1 in ((20, 18, 28, 24), (40, 38, 56, 50)):  # the pond, the lake
+        for y in range(y0, y1):
+            for x in range(x0, x1):
+                garden["map"][y][x] = 3
+        for y in range(y0 // 2, y1 // 2):
+            for x in range(x0 // 2, x1 // 2):
+                garden["attrs"][y][x] = 2
+    for x, y in ((6, 6), (9, 8), (12, 20), (24, 9), (15, 13), (36, 12), (44, 20),
+                 (52, 9), (30, 34), (14, 44), (22, 50), (58, 30), (34, 52)):
         garden["map"][y][x] = 4
-    for y in range(9, 12):
-        for x in range(10, 14):
-            garden["attrs"][y][x] = 2
     garden["sprites"] = [
         {"x": 64, "y": 96, "tile": 12, "palette": 1, "flipH": False, "flipV": False},
         {"x": 200, "y": 64, "tile": 12, "palette": 1, "flipH": False, "flipV": False},

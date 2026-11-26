@@ -70,20 +70,6 @@ def encode_palette(p):
     return bytes(out)
 
 
-def encode_nametable(scene):
-    out = bytearray(v for row in scene["map"] for v in row)
-    attrs = scene["attrs"]
-
-    def a(x, y):
-        return attrs[y][x] if y < proj.ATTR_H else 0
-
-    for by in range(8):
-        for bx in range(8):
-            x, y = bx * 2, by * 2
-            out.append(a(x, y) | a(x + 1, y) << 2 | a(x, y + 1) << 4 | a(x + 1, y + 1) << 6)
-    return bytes(out)
-
-
 def sprite_attr(spr):
     attr = spr["palette"] & 3
     if spr.get("flipH"):
@@ -93,18 +79,33 @@ def sprite_attr(spr):
     return attr
 
 
+def encode_map(scene):
+    """Tile numbers, row by row."""
+    return bytes(v for row in scene["map"] for v in row)
+
+
+def encode_areas(scene):
+    """One palette number per 16x16 area, row by row."""
+    return bytes(v for row in scene["attrs"] for v in row)
+
+
+def _le16(v):
+    return bytes([v & 0xFF, v >> 8])
+
+
 def encode_sprites(scene):
+    """count, then x, y (2 bytes each), tile, attr per sprite."""
     out = bytearray([len(scene["sprites"])])
     for spr in scene["sprites"]:
-        out += bytes([(spr["y"] - 1) & 0xFF, spr["tile"], sprite_attr(spr), spr["x"]])
+        out += _le16(spr["x"]) + _le16(spr["y"]) + bytes([spr["tile"], sprite_attr(spr)])
     return bytes(out)
 
 
 def encode_exits(scene):
     out = bytearray([len(scene["exits"])])
     for e in scene["exits"]:
-        out += bytes([e["x"], e["y"], e["x"] + e["w"] - 1, e["y"] + e["h"] - 1,
-                      e["to"], e["toX"], e["toY"]])
+        out += bytes([e["x"], e["y"], e["x"] + e["w"] - 1, e["y"] + e["h"] - 1, e["to"]])
+        out += _le16(e["toX"]) + _le16(e["toY"])
     return bytes(out)
 
 
@@ -219,19 +220,22 @@ def scene_blobs(p):
     blobs = []
     for i, s in enumerate(p["scenes"]):
         texts = []
-        out = [f"; scene {i}: {s['name']}", f'scene{i}_nt: .incbin "scene{i}.nt"',
+        out = [f"; scene {i}: {s['name']}",
+               f'scene{i}_map: .incbin "scene{i}.map"',
+               f'scene{i}_area: .incbin "scene{i}.area"',
                f"scene{i}_spr:", _bytes_asm(encode_sprites(s)),
                f"scene{i}_act:", f"    .byte {len(s['actors'])}"]
         for j, a in enumerate(s["actors"]):
             flags = ((1 if a["sheet"] else 0) | (2 if a["movement"] == "wander" else 0)
                      | (4 if a["hidden"] else 0))
-            out.append(f"    .byte {a['x']}, {a['y']}, {a['tile']}, {sprite_attr(a)}, "
+            out.append(f"    .word {a['x']}, {a['y']}")
+            out.append(f"    .byte {a['tile']}, {sprite_attr(a)}, "
                        f"{flags}, {script.DIRECTIONS.index(a['facing'])}")
             out.append(f"    .word scene{i}_actor{j}")
         out += [f"scene{i}_exit:", _bytes_asm(encode_exits(s)), f"scene{i}_trig:"]
         out += encode_triggers(s, [f"scene{i}_trigger{j}" for j in range(len(s["triggers"]))])
-        size = (1024 + 1 + 4 * len(s["sprites"]) + 1 + 8 * len(s["actors"])
-                + 1 + 7 * len(s["exits"]) + 1 + 6 * len(s["triggers"]))
+        size = (len(encode_map(s)) + len(encode_areas(s)) + len(encode_sprites(s))
+                + 1 + 10 * len(s["actors"]) + len(encode_exits(s)) + 1 + 6 * len(s["triggers"]))
         for j, a in enumerate(s["actors"]):
             out += script.compile_script(a["script"], f"scene{i}_actor{j}", texts,
                                          p["variables"], owner=j)
@@ -293,10 +297,12 @@ def scenes_inc(p, mapper):
         f"PLAYER_ATTR = {pl['palette']}",
         "",
         "scene_bank: .byte " + ", ".join(str(b) for b in banks),
+        "scene_w: .byte " + ", ".join(str(proj.scene_size(s)[0]) for s in p["scenes"]),
+        "scene_h: .byte " + ", ".join(str(proj.scene_size(s)[1]) for s in p["scenes"]),
         "scene_music: .byte " + ", ".join(f"${m:02X}" for m in music),
     ]
-    for table, label in (("nt", "nt"), ("spr", "spr"), ("act", "act"), ("exit", "exit"),
-                         ("trig", "trig"), ("start", "start")):
+    for table, label in (("map", "map"), ("area", "area"), ("spr", "spr"), ("act", "act"),
+                         ("exit", "exit"), ("trig", "trig"), ("start", "start")):
         names = ", ".join(f"scene{i}_{label}" for i in range(n))
         out.append(f"scene_{table}_lo: .lobytes {names}")
         out.append(f"scene_{table}_hi: .hibytes {names}")
@@ -325,7 +331,8 @@ def write_data(p, gen_dir, mapper):
         "font.inc": font.constants_inc().encode(),
     }
     for i, s in enumerate(p["scenes"]):
-        files[f"scene{i}.nt"] = encode_nametable(s)
+        files[f"scene{i}.map"] = encode_map(s)
+        files[f"scene{i}.area"] = encode_areas(s)
     for name, data in files.items():
         with open(os.path.join(gen_dir, name), "wb") as f:
             f.write(data)
@@ -369,7 +376,7 @@ def build_with(p, out_dir, mapper, log):
     obj = os.path.join(out_dir, "main.o")
     rom = os.path.join(out_dir, "game.nes")
     run([find_tool("ca65"), "-g", "-D", f"MAPPER={MAPPER_NUMBERS[mapper]}",
-         "--bin-include-dir", gen_dir, "-I", gen_dir,
+         "--bin-include-dir", gen_dir, "-I", gen_dir, "-I", ENGINE,
          os.path.join(ENGINE, "main.s"), "-o", obj], log)
     run([find_tool("ld65"), "-C", os.path.join(ENGINE, f"{mapper}.cfg"),
          obj, "-o", rom, "-m", os.path.join(out_dir, "game.map"),

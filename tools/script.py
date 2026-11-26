@@ -45,9 +45,9 @@ MAX_TEXT = 1000
 TESTS = ("==", "!=", "<", ">=", ">", "<=")   # ifVar tests, in engine order
 TYPES = ("text", "setFlag", "clearFlag", "if", "setVar", "changeVar", "ifVar", "choice",
          "move", "face", "hideActor", "showActor", "scene", "wait", "playSong", "stopMusic")
-SIZES = {"text": 3, "setFlag": 2, "clearFlag": 2, "scene": 4, "wait": 2,
+SIZES = {"text": 3, "setFlag": 2, "clearFlag": 2, "scene": 6, "wait": 2,
          "playSong": 2, "stopMusic": 2, "setVar": 3, "changeVar": 3,
-         "move": 4, "face": 3, "hideActor": 3, "showActor": 3}   # bytes of bytecode
+         "move": 6, "face": 3, "hideActor": 3, "showActor": 3}   # bytes of bytecode
 NESTED = ("if", "ifVar", "choice")
 
 
@@ -135,8 +135,9 @@ def validate(cmds, where, ctx, depth=0):
                 n += validate(o.get("then"), f"{w}.options[{j}].then", ctx, depth + 1)
         elif t == "move":
             _actor(c.get("actor"), w + ".actor", ctx)
-            _num(c.get("x"), 0, 240, w + ".x")
-            _num(c.get("y"), 8, 223, w + ".y")
+            max_x, max_y = ctx.get("limits", (240, 223))
+            _num(c.get("x"), 0, max_x, w + ".x")
+            _num(c.get("y"), 8, max_y, w + ".y")
         elif t == "face":
             _actor(c.get("actor"), w + ".actor", ctx)
             if c.get("dir") not in DIRECTIONS:
@@ -145,8 +146,10 @@ def validate(cmds, where, ctx, depth=0):
             _actor(c.get("actor"), w + ".actor", ctx, player_ok=False)
         elif t == "scene":
             _num(c.get("scene"), 0, ctx.get("scenes", 0) - 1, w + ".scene")
-            _num(c.get("x"), 0, 240, w + ".x")
-            _num(c.get("y"), 8, 223, w + ".y")
+            limits = ctx.get("scene_limits")
+            max_x, max_y = limits[c["scene"]] if limits else (240, 223)
+            _num(c.get("x"), 0, max_x, w + ".x")
+            _num(c.get("y"), 8, max_y, w + ".y")
         elif t == "wait":
             _num(c.get("frames"), 1, 255, w + ".frames")
         elif t == "playSong":
@@ -272,7 +275,8 @@ def compile_script(cmds, name, texts, variables=(), owner=None):
                         lines.append(f"    .word {end_label}")
                 lines.append(f"{end_label}:")
             elif t == "move":
-                lines.append(f"    .byte {OP_MOVE}, {who(c['actor'])}, {c['x']}, {c['y']}")
+                lines.append(f"    .byte {OP_MOVE}, {who(c['actor'])}")
+                lines.append(f"    .word {c['x']}, {c['y']}")
             elif t == "face":
                 lines.append(f"    .byte {OP_FACE}, {who(c['actor'])}, "
                              f"{DIRECTIONS.index(c['dir'])}")
@@ -280,7 +284,8 @@ def compile_script(cmds, name, texts, variables=(), owner=None):
                 lines.append(f"    .byte {OP_SHOW}, {who(c['actor'])}, "
                              f"{1 if t == 'showActor' else 0}")
             elif t == "scene":
-                lines.append(f"    .byte {OP_SCENE}, {c['scene']}, {c['x']}, {c['y']}")
+                lines.append(f"    .byte {OP_SCENE}, {c['scene']}")
+                lines.append(f"    .word {c['x']}, {c['y']}")
             elif t == "wait":
                 lines.append(f"    .byte {OP_WAIT}, {c['frames']}")
             elif t == "playSong":
