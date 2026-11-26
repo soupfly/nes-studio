@@ -14,6 +14,7 @@
   <button id="save">Save</button>
   <button id="build">Build ROM</button>
   <a id="download" href="/api/rom">Download .nes</a>
+  <button id="importpng" title="Turn a PNG into a scene's map or into tiles">Import PNG</button>
   <button id="play" class="go" title="Build and play the game here">&#9654; Play</button>
   <button id="run">Run in FCEUX</button>
   <label title="Auto uses NROM while the game fits in 32 KB, then UxROM">Cartridge
@@ -99,14 +100,19 @@
       Enter is Start &middot; Shift is Select</p>
   </div>
 </div>
+<div id="importbox" class="modal" hidden>
+  <div class="modalwin" id="importpanel"></div>
+</div>
 <div id="projectbox" class="modal" hidden>
   <div class="modalwin" id="projectpanel"></div>
 </div>
 <script src="emu.js"></script>
+<script src="pngimport.js"></script>
 <script src="blocks.js"></script>
 <script src="music.js"></script>
 <script src="player.js"></script>
 <script src="projects.js"></script>
+<script src="importwin.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

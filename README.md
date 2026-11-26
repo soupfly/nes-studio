@@ -51,6 +51,12 @@ without it):
 python3 -m unittest discover tests
 ```
 
+Check the PNG converter on generated images:
+
+```bash
+node tests/import_test.js
+```
+
 Walk through a built ROM in the editor's own emulator, headless:
 
 ```bash
@@ -87,6 +93,8 @@ fceux --loadlua tests/boot_test.lua projects/demo/build/game.nes
 | `editor/static/music.js` | The music tracker and its browser preview |
 | `editor/static/emu.js` | The built-in NES emulator (also runs in Node) |
 | `editor/static/player.js` | The Play window: picture, keys and sound |
+| `editor/static/pngimport.js` | Converting images to NES tiles, palettes and maps (also runs in Node) |
+| `editor/static/importwin.js` | The Import PNG window |
 | `editor/static/blocks.js` | The drag-and-drop block editor |
 | `engine/main.s` | The NES runtime (6502 assembly): start-up, main loop, VRAM updates, scene loading |
 | `engine/scroll.s` | Camera, drawing map columns and rows in as it moves, colour areas |
@@ -127,6 +135,26 @@ fceux --loadlua tests/boot_test.lua projects/demo/build/game.nes
   to reach down to tile row 2, since the player can't go above y 8).
 - **Build ROM** also warns when an exit drops the player in a wall, on an actor
   or straight into another exit, and when text uses letters the font lacks.
+
+## Importing PNG images
+
+**Import PNG** at the top turns an image into NES graphics, with a preview
+and a summary before anything changes:
+
+- **Picture -> this scene's map**: the scene becomes the picture's size (up
+  to 4 screens either way, 8 in all; bigger pictures are cut). Each pixel
+  becomes the nearest NES colour; each 16x16 area gets one of 4 background
+  palettes (3 colours plus the shared backdrop), chosen to fit the picture
+  best; repeated 8x8 tiles are stored once. If there are more different
+  tiles than free slots (192 minus those other scenes use), the least used
+  borrow the closest tile. Choose to make new background palettes from the
+  picture (which recolours other scenes too) or fit it to the current ones.
+  Imported tiles start walkable: tick **Solid** on the ones that are walls.
+- **Tiles -> the tile grid**: a tile sheet or sprite sheet goes into the
+  background or sprite tiles from the selected tile, keeping its layout in
+  the 16-wide grid (a 96x16 strip is a player walk sheet). Draw it with an
+  existing palette or set that palette from the image; transparent pixels
+  become colour 0 in sprites.
 
 ## Scripts (event blocks)
 
@@ -254,5 +282,5 @@ walls as in most top-down games. **Show solid** marks walls on the scene.
 5. **Done:** UxROM cartridges for bigger games; songs with a tracker editor.
 6. **Done:** play the game inside the editor.
 
-Ideas for later: PNG import, sound effects, sprite flicker handling, a
-platformer scene type, and an undo button.
+Ideas for later: sound effects, sprite flicker handling, a platformer scene
+type, and an undo button.

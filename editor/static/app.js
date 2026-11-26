@@ -626,11 +626,11 @@ function setView(view) {
 
 // Change a scene's size in screens. New ground copies the scene's most used
 // tile; anything left outside a smaller scene is moved in or removed.
-function resizeScene(across, down) {
+function resizeScene(across, down, quiet = false) {
   const s = cur(), W = across * MAP_W, H = down * MAP_H;
   const oldW = sceneW(s), oldH = sceneH(s);
   if (W === oldW && H === oldH) return;
-  if ((W < oldW || H < oldH) &&
+  if (!quiet && (W < oldW || H < oldH) &&
       !confirm(`Make "${s.name}" smaller? The map past the new edge is lost, and actors, exits and triggers there are moved in or removed.`)) {
     buildScenes();
     return;
@@ -954,6 +954,7 @@ function wire() {
   $("run").onclick = runRom;
   wirePlayer();
   wireProjects();
+  wireImport();
   window.onbeforeunload = () => (dirty ? "You have unsaved changes." : undefined);
   window.onkeydown = (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save(); }

@@ -378,6 +378,13 @@ class EncodeTests(unittest.TestCase):
 @unittest.skipUnless(shutil.which("ca65") and shutil.which("ld65"), "cc65 not installed")
 class RomTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_png_import_conversion(self):
+        import subprocess
+        r = subprocess.run(["node", os.path.join(ROOT, "tests", "import_test.js")],
+                           capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_demo_plays_in_editor_emulator(self):
         """The editor's emulator walks through the demo on both cartridges."""
         import subprocess
