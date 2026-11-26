@@ -29,7 +29,7 @@ class EncodeTests(unittest.TestCase):
         self.assertEqual(project.scene_size(garden), (64, 60))
         self.assertEqual(len(build.encode_map(garden)), 64 * 60)
         self.assertEqual(len(build.encode_areas(garden)), 32 * 30)
-        self.assertEqual(len(build.encode_sprites(garden)), 1 + 6 * len(garden["sprites"]))
+        self.assertEqual(len(build.encode_sprites(garden)), 1 + 7 * len(garden["sprites"]))
         self.assertEqual(len(build.encode_exits(garden)), 1 + 9 * len(garden["exits"]))
 
     def test_scene_sizes(self):
@@ -70,7 +70,7 @@ class EncodeTests(unittest.TestCase):
         p = project.default_project()
         table = build.encode_solid(p)
         self.assertEqual(len(table), 256)
-        self.assertEqual([i for i, v in enumerate(table) if v], [2, 3])
+        self.assertEqual([i for i, v in enumerate(table) if v], [2, 3, 7, 8])
 
     def test_player_blocked(self):
         p = project.default_project()
@@ -136,7 +136,8 @@ class EncodeTests(unittest.TestCase):
             with open(path, "w") as f:
                 f.write(project.dumps(v1))
             q = project.load(path)
-        self.assertEqual(q["format"], 8)
+        self.assertEqual(q["format"], 9)
+        self.assertEqual(q["tileAnims"], [])
         self.assertEqual(q["sounds"], [])
         self.assertEqual(q["scenes"][0]["start"], [])
         self.assertEqual(q["variables"], [])
@@ -192,6 +193,38 @@ class EncodeTests(unittest.TestCase):
             cmds = [{"type": "if", "flag": 0, "then": cmds, "else": []}]
         with self.assertRaises(script.ScriptError):
             script.validate(cmds, "s", {"flags": 1, "scenes": 1})
+
+    def test_animation_clocks_are_shared(self):
+        p = project.default_project()
+        clocks = build.anim_clocks(p)
+        # hearts (2 frames every 20), the fire (2 every 10), the water (3 every 16)
+        self.assertEqual(sorted(clocks), [(2, 10), (2, 20), (3, 16)])
+        inc = build.anims_inc(p, "uxrom")
+        self.assertIn("TILE_ANIM_COUNT = 1", inc)
+        self.assertIn("tile_anim_lo: .byte $30", inc)          # tile 3 is at $0030
+        self.assertIn("TILE_ANIM_COUNT = 0", build.anims_inc(p, "nrom"))
+        spr = build.encode_sprites(p["scenes"][0], clocks)
+        self.assertEqual(spr[7], clocks.index((2, 20)))       # the first heart's clock
+
+    def test_animated_tiles_need_uxrom(self):
+        with tempfile.TemporaryDirectory() as d:
+            project.save(project.default_project(), os.path.join(d, "project.json"))
+            with self.assertRaises(build.BuildError):
+                build.build(d, mapper="nrom")
+
+    def test_rejects_bad_animations(self):
+        def bad(change):
+            p = project.default_project()
+            change(p)
+            with self.assertRaises(project.ProjectError):
+                project.validate(p)
+        bad(lambda p: p["scenes"][0]["sprites"][0].update(frames=5))
+        bad(lambda p: p["scenes"][0]["sprites"][0].update(tile=15, frames=2))      # off the row
+        bad(lambda p: p["scenes"][1]["actors"][1]["anim"].update(frames=4, speed=10) or
+            p["scenes"][1]["actors"][1].update(tile=42))                           # 42+6 > row end
+        bad(lambda p: p["tileAnims"].append({"tile": 3, "frames": [3, 4], "speed": 8}))  # twice
+        bad(lambda p: p["tileAnims"].append({"tile": 4, "frames": [5, 4], "speed": 8}))  # frame 0
+        bad(lambda p: p["tileAnims"][0].update(frames=[3, 200]))                  # font tile
 
     def test_sound_encoding(self):
         pulse = {"name": "p", "channel": "pulse", "duty": 2, "speed": 3,
@@ -422,7 +455,8 @@ class RomTests(unittest.TestCase):
         scene = project.default_project()["scenes"][0]
         scene["sprites"] = [{"x": 300, "y": 40, "tile": 12, "palette": 1, "flipH": True, "flipV": True}]
         data = build.encode_sprites(scene)
-        self.assertEqual(data, bytes([1, 300 & 255, 300 >> 8, 40, 0, 12, 0x01 | 0x40 | 0x80]))
+        self.assertEqual(data, bytes([1, 300 & 255, 300 >> 8, 40, 0, 12, 0x01 | 0x40 | 0x80,
+                                      build.NO_CLOCK]))
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_png_import_conversion(self):
@@ -437,7 +471,10 @@ class RomTests(unittest.TestCase):
         import subprocess
         for mapper in ("nrom", "uxrom"):
             with tempfile.TemporaryDirectory() as d:
-                project.save(project.default_project(), os.path.join(d, "project.json"))
+                p = project.default_project()
+                if mapper == "nrom":
+                    p["tileAnims"] = []           # animated tiles need UxROM
+                project.save(p, os.path.join(d, "project.json"))
                 rom, _ = build.build(d, mapper=mapper)
                 r = subprocess.run(["node", os.path.join(ROOT, "tests", "emu_test.js"), rom],
                                    capture_output=True, text=True, timeout=120)
@@ -460,7 +497,9 @@ class RomTests(unittest.TestCase):
 
     def test_builds_nrom_image(self):
         with tempfile.TemporaryDirectory() as d:
-            project.save(project.default_project(), os.path.join(d, "project.json"))
+            p = project.default_project()
+            p["tileAnims"] = []                   # animated tiles would make it UxROM
+            project.save(p, os.path.join(d, "project.json"))
             rom, _ = build.build(d)
             with open(rom, "rb") as f:
                 data = f.read()

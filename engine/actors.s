@@ -42,6 +42,9 @@ init_actors:
     lda (actors),y
     sta act_face,x
     iny
+    lda (actors),y
+    sta act_clock,x
+    iny
     iny
     iny                     ; the script pointer stays in ROM
     lda #0
@@ -116,7 +119,20 @@ draw_actors:
     sta tmp
 @standing:
     ldx oam_save
-@picture:
+    jmp @look
+@picture:                   ; one picture: maybe a looping animation
+    lda act_clock,y
+    cmp #NO_CLOCK
+    beq @look
+    stx oam_save
+    tax
+    lda clk_frame,x         ; frames are 16x16, 2 tiles apart
+    asl a
+    clc
+    adc tmp
+    sta tmp
+    ldx oam_save
+@look:
     lda act_attr,y
     sta tmp2
     lda act_face,y
@@ -188,12 +204,24 @@ draw_decor:
     lda #$FF
     sta oam,x
 @look:
-    lda (scene_spr),y
+    lda (scene_spr),y       ; tile
     sta oam+1,x
     iny
-    lda (scene_spr),y
+    lda (scene_spr),y       ; attr
     sta oam+2,x
     iny
+    lda (scene_spr),y       ; animation clock: add its frame to the tile
+    iny
+    cmp #NO_CLOCK
+    beq @still
+    sty tmp
+    tay
+    lda clk_frame,y
+    clc
+    adc oam+1,x
+    sta oam+1,x
+    ldy tmp
+@still:
     inx
     inx
     inx

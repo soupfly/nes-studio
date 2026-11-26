@@ -1,9 +1,9 @@
-"""Project file format for NES Studio (project.json, format 8).
+"""Project file format for NES Studio (project.json, format 9).
 
 A project is one JSON file:
 
   {
-    "format": 8,
+    "format": 9,
     "name": "Demo",
     "mapper": "auto",          cartridge: "auto", "nrom" (32 KB) or "uxrom" (128 KB)
     "palettes": {
@@ -15,6 +15,9 @@ A project is one JSON file:
       "sprite": [tile, ...]    up to 256; each tile is 8 strings of 8 digits 0-3
     },
     "solid":  [BG tile numbers the player can't walk into],
+    "tileAnims": [{"tile", "frames": [tile, ...], "speed"}, ...]   up to 4 animated
+                                    BG tiles: every copy of "tile" on the map shows
+                                    each tile in "frames" in turn (UxROM only)
     "flags":  ["flag name", ...],   up to 64 on/off switches scripts can use
     "variables": ["name", ...],     up to 32 numbers (0-255) scripts can use
     "songs":  [song, ...],          up to 32, described in music.py
@@ -31,7 +34,7 @@ A project is one JSON file:
         "attrs":   15 rows x 16 BG palette numbers (one per 16x16 area),
         "sprites": [{"x", "y", "tile", "palette", "flipH", "flipV"}, ...],
         "actors":   [{"name", "x", "y", "tile", "palette", "sheet", "facing",
-                      "movement", "hidden", "script"}, ...],
+                      "movement", "hidden", "anim", "script"}, ...],
         "exits":    [{"x", "y", "w", "h", "to", "toX", "toY"}, ...],
         "triggers": [{"x", "y", "w", "h", "script"}, ...],
         "start":    [script run each time the scene loads]
@@ -49,7 +52,10 @@ tile+1, tile+16, tile+17), mirrored when facing left; with "sheet" true it
 has a walk sheet laid out like the player's and turns to face the player
 when talked to. "facing" is down, up, left or right; "movement" is "still"
 or "wander" (random steps near where it starts); "hidden" actors start out
-of sight until a Show actor block. Triggers run
+of sight until a Show actor block. "anim" ({"frames": 1-4, "speed": 1-60})
+loops an actor without a walk sheet through 16x16 pictures side by side
+(tiles tile, tile+2, ...), changing every "speed" frames. Placed sprites
+can loop the same way through the tiles to their right ("frames", "speed"). Triggers run
 theirs when the player steps into them. Scripts are described in script.py.
 
 Exits are rectangles in tiles (x, y, w, h). When the middle of the player's
@@ -65,7 +71,9 @@ import font
 import music
 import script
 
-FORMAT = 8
+FORMAT = 9
+MAX_ANIM_FRAMES = 4
+MAX_TILE_ANIMS = 4
 MOVEMENTS = ("still", "wander")
 MAPPERS = ("auto", "nrom", "uxrom")
 MUSIC_KEEP, MUSIC_STOP = -1, -2
@@ -170,7 +178,21 @@ def upgrade(p):
     if p.get("format") == 7:
         p["sounds"] = []
         p["format"] = 8
+    if p.get("format") == 8:
+        p["tileAnims"] = []
+        for scene in p["scenes"]:
+            for a in scene.get("actors", []):
+                a.setdefault("anim", {"frames": 1, "speed": 8})
+            for spr in scene.get("sprites", []):
+                spr.setdefault("frames", 1)
+                spr.setdefault("speed", 8)
+        p["format"] = 9
     return p
+
+
+def anim_clock(frames, speed):
+    """What the engine's animation clock for an animation is keyed on."""
+    return (frames, speed)
 
 
 def player_sheet_tiles(base):
@@ -238,10 +260,16 @@ def _validate_scene(s, i, p):
         raise ProjectError(f"{w}: too many sprites ({len(sprites)} sprites + 4 per actor "
                            f"x {len(actors)} actors is over {MAX_SPRITES})")
     for j, spr in enumerate(sprites):
-        _int(spr["x"], 0, width * 8 - 8, f"{w}.sprites[{j}].x")
-        _int(spr["y"], 0, height * 8 - 1, f"{w}.sprites[{j}].y")
-        _int(spr["tile"], 0, MAX_TILES - 1, f"{w}.sprites[{j}].tile")
-        _int(spr["palette"], 0, 3, f"{w}.sprites[{j}].palette")
+        sw = f"{w}.sprites[{j}]"
+        _int(spr["x"], 0, width * 8 - 8, sw + ".x")
+        _int(spr["y"], 0, height * 8 - 1, sw + ".y")
+        _int(spr["tile"], 0, MAX_TILES - 1, sw + ".tile")
+        _int(spr["palette"], 0, 3, sw + ".palette")
+        _int(spr.get("frames"), 1, MAX_ANIM_FRAMES, sw + ".frames")
+        _int(spr.get("speed"), 1, 60, sw + ".speed")
+        if spr["tile"] % 16 + spr["frames"] - 1 > 15:
+            raise ProjectError(f"{sw}.frames: the frames are the tiles to its right, and "
+                               "run past the end of the tile row")
     for j, a in enumerate(actors):
         aw = f"{w}.actors[{j}]"
         _player_pos(a["x"], a["y"], aw, s)
@@ -265,6 +293,15 @@ def _validate_scene(s, i, p):
             raise ProjectError(f"{aw}.movement: expected one of {', '.join(MOVEMENTS)}")
         if not isinstance(a.get("hidden"), bool):
             raise ProjectError(f"{aw}.hidden: expected true or false")
+        anim = a.get("anim")
+        if not isinstance(anim, dict):
+            raise ProjectError(f"{aw}.anim: expected frames and speed")
+        _int(anim.get("frames"), 1, MAX_ANIM_FRAMES, aw + ".anim.frames")
+        _int(anim.get("speed"), 1, 60, aw + ".anim.speed")
+        if not a["sheet"] and anim["frames"] > 1 and \
+                a["tile"] % 16 + 2 * anim["frames"] - 1 > 15:
+            raise ProjectError(f"{aw}.anim: the frames are 16x16 pictures side by side, and "
+                               "run past the end of the tile row")
         _script(a.get("script"), aw + ".script", p, s, j)
     for j, e in enumerate(_list(s.get("exits"), f"{w}.exits", MAX_EXITS)):
         ew = f"{w}.exits[{j}]"
@@ -308,6 +345,22 @@ def validate(p):
         raise ProjectError("variables: two variables have the same name")
     if p.get("mapper") not in MAPPERS:
         raise ProjectError(f"mapper: expected one of {', '.join(MAPPERS)}")
+    bases = set()
+    for i, ta in enumerate(_list(p.get("tileAnims"), "tileAnims", MAX_TILE_ANIMS)):
+        tw = f"tileAnims[{i}]"
+        if not isinstance(ta, dict):
+            raise ProjectError(f"{tw}: expected an animation")
+        _int(ta.get("tile"), 0, MAX_BG_TILES - 1, tw + ".tile")
+        _int(ta.get("speed"), 1, 60, tw + ".speed")
+        frames = _list(ta.get("frames"), tw + ".frames", MAX_ANIM_FRAMES)
+        if len(frames) < 2 or frames[0] != ta["tile"]:
+            raise ProjectError(f"{tw}.frames: 2-{MAX_ANIM_FRAMES} tiles, starting with the "
+                               "animated tile itself")
+        for k, f in enumerate(frames):
+            _int(f, 0, MAX_BG_TILES - 1, f"{tw}.frames[{k}]")
+        if ta["tile"] in bases:
+            raise ProjectError(f"{tw}.tile: tile {ta['tile']} is animated twice")
+        bases.add(ta["tile"])
     for i, snd in enumerate(_list(p.get("sounds"), "sounds", music.MAX_SOUNDS)):
         try:
             music.validate_sound(snd, f"sounds[{i}]")
@@ -423,9 +476,19 @@ CHICKEN = ["0000000000000000", "0000000000110000", "0000000001331000",
            "0000033033000000"]
 
 
+FIRE = ["0000000000000000", "0000000300000000", "0000003300000000",
+        "0000003330000000", "0000033330030000", "0003033233030000",
+        "0003332223330000", "0033322222333000", "0033222222233000",
+        "0332222222223300", "0332222322223300", "0322223332222300",
+        "0322233333222300", "0032233333223000", "0003333333330000",
+        "0000111111100000"]
+FIRE_B = [r[::-1] for r in FIRE[:15]] + [FIRE[15]]
+
+
 def _actor(name, x, y, tile, palette, script, **more):
     a = {"name": name, "x": x, "y": y, "tile": tile, "palette": palette, "sheet": False,
-         "facing": "down", "movement": "still", "hidden": False, "script": script}
+         "facing": "down", "movement": "still", "hidden": False,
+         "anim": {"frames": 1, "speed": 8}, "script": script}
     a.update(more)
     return a
 
@@ -476,11 +539,18 @@ def default_project(name="Demo"):
         ["22222222", "22222222", "22222222", "11111111",
          "22221222", "22221222", "22221222", "11111111"],
     ]
+    water = bg[3]
+    bg.append([r[-2:] + r[:-2] for r in water])   # 7, 8: the water's ripples moving
+    bg.append([r[-4:] + r[:-4] for r in water])
     sprite = place_sheet([], 0, HERO_FRAMES)   # hero: tiles 0-11 and 16-27
     sprite[12] = [                              # 12 heart
         "00000000", "01100110", "12211221", "12222221",
         "12222221", "01222210", "00122100", "00011000"]
-    place_sheet(sprite, 32, [ELDER, SIGN, CHICKEN])   # elder 32, sign 34, chicken 36
+    sprite[13] = [                              # 13 heart, beating
+        "00000000", "00000000", "00100100", "01211210",
+        "01222210", "00122100", "00011000", "00000000"]
+    place_sheet(sprite, 32, [ELDER, SIGN, CHICKEN, FIRE, FIRE_B])  # 32 elder, 34 sign,
+    #                                                   36 chicken, 38 and 40 the fire
 
     garden = _blank_scene("Garden", 1, across=2, down=2)    # 64 x 60 tiles, scrolls
     _walls(garden, door_top=True, door_bottom=False)
@@ -495,8 +565,10 @@ def default_project(name="Demo"):
                  (52, 9), (30, 34), (14, 44), (22, 50), (58, 30), (34, 52)):
         garden["map"][y][x] = 4
     garden["sprites"] = [
-        {"x": 64, "y": 96, "tile": 12, "palette": 1, "flipH": False, "flipV": False},
-        {"x": 200, "y": 64, "tile": 12, "palette": 1, "flipH": False, "flipV": False},
+        {"x": 64, "y": 96, "tile": 12, "palette": 1, "flipH": False, "flipV": False,
+         "frames": 2, "speed": 20},
+        {"x": 200, "y": 64, "tile": 12, "palette": 1, "flipH": False, "flipV": False,
+         "frames": 2, "speed": 20},
     ]
     met_elder, saw_pond = 0, 1                 # flag numbers
     garden["actors"] = [
@@ -553,7 +625,10 @@ def default_project(name="Demo"):
                                               "Press A to talk to people and walk through gaps "
                                               "in the walls to change scene."},
                      {"type": "setFlag", "flag": met_elder}],
-        }])]
+        }]),
+        _actor("Fire", 200, 40, 38, 1, [{"type": "text", "text": "The fire crackles and pops."}],
+               anim={"frames": 2, "speed": 10}),
+    ]
     house["exits"] = [{"x": 14, "y": 26, "w": 4, "h": 2, "to": 0, "toX": 120, "toY": 40}]
 
     return {
@@ -570,7 +645,8 @@ def default_project(name="Demo"):
                        [0x0F, 0x0F, 0x17, 0x27]],  # sign
         },
         "tiles": {"bg": bg, "sprite": sprite},
-        "solid": [2, 3],                        # brick and water
+        "solid": [2, 3, 7, 8],                  # brick and water
+        "tileAnims": [{"tile": 3, "frames": [3, 7, 8], "speed": 16}],   # rippling water
         "flags": ["met elder", "saw pond"],
         "variables": ["apples"],
         "mapper": "auto",

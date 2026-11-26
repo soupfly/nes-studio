@@ -93,12 +93,68 @@ def _le16(v):
     return bytes([v & 0xFF, v >> 8])
 
 
-def encode_sprites(scene):
-    """count, then x, y (2 bytes each), tile, attr per sprite."""
+NO_CLOCK = 0xFF
+MAX_CLOCKS = 16
+
+
+def anim_clocks(p):
+    """The animation clocks the engine needs: one per (frames, speed) used."""
+    clocks = []
+    def use(frames, speed):
+        key = proj.anim_clock(frames, speed)
+        if frames > 1 and key not in clocks:
+            clocks.append(key)
+    for s in p["scenes"]:
+        for a in s["actors"]:
+            if not a["sheet"]:
+                use(a["anim"]["frames"], a["anim"]["speed"])
+        for spr in s["sprites"]:
+            use(spr["frames"], spr["speed"])
+    for ta in p["tileAnims"]:
+        use(len(ta["frames"]), ta["speed"])
+    if len(clocks) > MAX_CLOCKS:
+        raise BuildError(f"{len(clocks)} different animation timings: the engine has "
+                         f"{MAX_CLOCKS} (give some animations the same frames and speed)")
+    return clocks
+
+
+def clock_of(clocks, frames, speed, animated=True):
+    key = proj.anim_clock(frames, speed)
+    return clocks.index(key) if animated and frames > 1 and clocks else NO_CLOCK
+
+
+def encode_sprites(scene, clocks=()):
+    """count, then x, y (2 bytes each), tile, attr, animation clock per sprite."""
     out = bytearray([len(scene["sprites"])])
     for spr in scene["sprites"]:
-        out += _le16(spr["x"]) + _le16(spr["y"]) + bytes([spr["tile"], sprite_attr(spr)])
+        clock = clock_of(list(clocks), spr.get("frames", 1), spr.get("speed", 8))
+        out += _le16(spr["x"]) + _le16(spr["y"]) + bytes([spr["tile"], sprite_attr(spr), clock])
     return bytes(out)
+
+
+def anims_inc(p, mapper):
+    """ca65 source for the animation clocks and animated BG tiles."""
+    clocks = anim_clocks(p)
+    out = [f"CLOCK_COUNT = {len(clocks)}",
+           "clk_speed: .byte " + ", ".join(str(sp) for _, sp in clocks) if clocks else "clk_speed:",
+           "clk_frames: .byte " + ", ".join(str(f) for f, _ in clocks) if clocks else "clk_frames:"]
+    anims = p["tileAnims"] if mapper == "uxrom" else []
+    out.append(f"TILE_ANIM_COUNT = {len(anims)}")
+    if anims:
+        out.append("tile_anim_lo: .byte " + ", ".join(f"${(a['tile'] * 16) & 0xFF:02X}" for a in anims))
+        out.append("tile_anim_hi: .byte " + ", ".join(f"${(a['tile'] * 16) >> 8:02X}" for a in anims))
+        out.append("tile_anim_clock: .byte " + ", ".join(
+            str(clock_of(clocks, len(a["frames"]), a["speed"])) for a in anims))
+        names = ", ".join(f"tile_anim{i}" for i in range(len(anims)))
+        out += [f"tile_anim_data_lo: .lobytes {names}", f"tile_anim_data_hi: .hibytes {names}"]
+        for i, a in enumerate(anims):
+            data = b"".join(encode_tile(p["tiles"]["bg"][t]) for t in a["frames"])
+            out.append(f"tile_anim{i}:")
+            out.append(_bytes_asm(data))
+    else:
+        out += ["tile_anim_lo:", "tile_anim_hi:", "tile_anim_clock:",
+                "tile_anim_data_lo:", "tile_anim_data_hi:"]
+    return "\n".join(out) + "\n"
 
 
 def encode_exits(scene):
@@ -215,6 +271,7 @@ UXROM_SCENE_BANKS = 7                 # bank 7 is the fixed bank
 
 
 def scene_blobs(p):
+    clocks = anim_clocks(p)
     """Per scene: (ca65 lines, byte size). Scripts and their text stay with
     the scene so a scene's data is all in one bank."""
     blobs = []
@@ -223,19 +280,20 @@ def scene_blobs(p):
         out = [f"; scene {i}: {s['name']}",
                f'scene{i}_map: .incbin "scene{i}.map"',
                f'scene{i}_area: .incbin "scene{i}.area"',
-               f"scene{i}_spr:", _bytes_asm(encode_sprites(s)),
+               f"scene{i}_spr:", _bytes_asm(encode_sprites(s, clocks)),
                f"scene{i}_act:", f"    .byte {len(s['actors'])}"]
         for j, a in enumerate(s["actors"]):
             flags = ((1 if a["sheet"] else 0) | (2 if a["movement"] == "wander" else 0)
                      | (4 if a["hidden"] else 0))
             out.append(f"    .word {a['x']}, {a['y']}")
+            clock = clock_of(clocks, a["anim"]["frames"], a["anim"]["speed"], not a["sheet"])
             out.append(f"    .byte {a['tile']}, {sprite_attr(a)}, "
-                       f"{flags}, {script.DIRECTIONS.index(a['facing'])}")
+                       f"{flags}, {script.DIRECTIONS.index(a['facing'])}, {clock}")
             out.append(f"    .word scene{i}_actor{j}")
         out += [f"scene{i}_exit:", _bytes_asm(encode_exits(s)), f"scene{i}_trig:"]
         out += encode_triggers(s, [f"scene{i}_trigger{j}" for j in range(len(s["triggers"]))])
-        size = (len(encode_map(s)) + len(encode_areas(s)) + len(encode_sprites(s))
-                + 1 + 10 * len(s["actors"]) + len(encode_exits(s)) + 1 + 6 * len(s["triggers"]))
+        size = (len(encode_map(s)) + len(encode_areas(s)) + len(encode_sprites(s, clocks))
+                + 1 + 11 * len(s["actors"]) + len(encode_exits(s)) + 1 + 6 * len(s["triggers"]))
         for j, a in enumerate(s["actors"]):
             out += script.compile_script(a["script"], f"scene{i}_actor{j}", texts,
                                          p["variables"], owner=j)
@@ -330,6 +388,7 @@ def write_data(p, gen_dir, mapper):
         "songs.inc": ("\n".join(music.songs_asm(p["songs"]) + music.sounds_asm(p["sounds"]))
                       + "\n").encode(),
         "font.inc": font.constants_inc().encode(),
+        "anims.inc": anims_inc(p, mapper).encode(),
     }
     for i, s in enumerate(p["scenes"]):
         files[f"scene{i}.map"] = encode_map(s)
@@ -406,6 +465,13 @@ def build(project_dir, log=None, mapper=None):
                f"{len(p['tiles']['bg'])} BG tiles, {len(p['tiles']['sprite'])} sprite tiles")
     log.extend("warning: " + w for w in warnings(p))
 
+    if p["tileAnims"]:
+        if mapper == "nrom":
+            raise BuildError("animated background tiles need the UxROM cartridge (they rewrite "
+                             "tile memory, which NROM can't): choose UxROM or Auto")
+        if mapper == "auto":
+            log.append("animated background tiles: building for UxROM")
+            mapper = "uxrom"
     if mapper != "auto":
         return build_with(p, out_dir, mapper, log), log
     try:

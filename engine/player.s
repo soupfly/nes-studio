@@ -651,15 +651,18 @@ try_talk:
     jsr draw_actors
     ldx act_move
 @script:
-    txa                     ; its script pointer is at 1 + X*10 + 8
+    stx tmp                 ; its script pointer is at 1 + X*11 + 9
+    txa
     asl a
-    sta tmp
+    sta tmp2                ; X*2
     asl a
-    asl a
+    asl a                   ; X*8
     clc
-    adc tmp
+    adc tmp2
     clc
-    adc #9
+    adc tmp                 ; X*11
+    clc
+    adc #10
     tay
     lda (actors),y
     sta script_ptr

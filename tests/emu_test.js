@@ -69,12 +69,23 @@ hold({}, 10);
 check("frames run", rd(0) !== n0, `nmi ${n0} -> ${rd(0)}`);
 check("starts in the garden", rd(5) === 0 && rd(2) === 120 && rd(3) === 112, pos());
 check("garden plays its song", rd(8) === 0 && rd(9) !== 0, `song ${rd(8)} on ${rd(9)}`);
+// animations: the first placed heart (OAM slot 12) beats between tiles 12 and
+// 13; the water tile's picture (tile 3) changes on builds that animate it
+const water = () => Array.from({ length: 16 }, (_, i) => nes.ppuRead(0x30 + i)).join(",");
+const tileAnims = labels.tile_anim0 !== undefined;
+const hearts = new Set(), waters = new Set();
+for (let i = 0; i < 4; i++) { hearts.add(nes.ram[0x231]); waters.add(water()); hold({}, 20); }
+check("placed hearts animate", hearts.has(12) && hearts.has(13), `tiles seen ${[...hearts]}`);
+if (tileAnims) check("the water ripples", waters.size >= 2, `${waters.size} different water pictures`);
 hold({}, 1);
 check("picture shows grass and brick", pixel(128, 100) !== pixel(4, 4), `grass ${pixel(128, 100)} wall ${pixel(4, 4)}`);
 
 hold({ up: true }, 200);
 check("gap leads into the house", rd(5) === 1, pos());
 check("house switches song", rd(8) === 1 && rd(9) !== 0, `song ${rd(8)} on ${rd(9)}`);
+const fires = new Set();               // the fire (actor 2, OAM slots 8-11) crackles
+for (let i = 0; i < 4; i++) { fires.add(nes.ram[0x221]); hold({}, 6); }
+check("the fire animates", fires.has(38) && fires.has(40), `frames seen ${[...fires]}`);
 check("elder blocks the way", rd(2) === 120 && rd(3) === 104, pos() + ", want x 120 y 104");
 
 hold({ A: true }, 2);
@@ -181,6 +192,11 @@ hold({ up: true }, 208);                   // back up to the pond's level, y 172
 hold({ left: true }, 260);                 // steps into the pond trigger at x 223 (and the box draws)
 check("pond trigger shows its text while scrolled", rd(6) !== 0 && px() === 223 && boxText() === "D4 C8" && camx() > 0,
   `${wpos()}, text starts ${boxText()}, want x 223 and D4 C8 (TH)`);
+if (tileAnims) {
+  const before = water();
+  hold({}, 20);
+  check("the water keeps rippling during a text box", rd(6) !== 0 && water() !== before);
+}
 // the pond's "Bloop" borrowed pulse 2 from the garden song; it should be back
 {
   const note = rd(labels.mus_cur + 2), p2 = nes.audioState()[1];

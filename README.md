@@ -110,7 +110,8 @@ fceux --loadlua tests/boot_test.lua projects/demo/build/game.nes
 | `engine/actors.s` | Actors (wandering, walking) and the scene's sprites |
 | `engine/text.s` | Text boxes, numbers in text, choice menus |
 | `engine/script.s` | The script interpreter |
-| `engine/music.s` | The music player |
+| `engine/music.s` | The music player and sound effects |
+| `engine/anim.s` | Animation clocks and animated background tiles |
 | `engine/nrom.cfg` | ld65 memory map for NROM-256 (32 KB PRG + 8 KB CHR) |
 | `projects/demo/` | Example project |
 
@@ -133,6 +134,17 @@ fceux --loadlua tests/boot_test.lua projects/demo/build/game.nes
   - **Faces** which way it starts, **Movement** (stands still, or wanders
     up to 32 pixels from where it starts, stopping at walls, the player and
     other actors), and **Starts hidden**.
+- **Animation:** an actor without a walk sheet can loop through 1-4 16x16
+  pictures side by side (its tile, then 2 tiles on, and so on) at a speed
+  you set; a placed sprite can loop through the tiles to its right. They
+  animate all the time, and the inspector shows a preview.
+- **Animated background tiles:** select a background tile and press
+  **Animate this tile**, then list the tiles of its other frames (up to 4 in
+  all) and a speed. Every copy on the map changes together: the engine
+  rewrites that tile's picture in tile memory during vblank, so it also keeps
+  going while a text box is open. Tile memory is only writable on UxROM, so
+  Auto picks UxROM for a project with animated tiles. Animated tiles have a
+  blue mark in the tile grid.
 - **Start script** (in the scene bar) runs each time the scene loads, before
   the player can move: for example, hide an actor once a flag says it's gone.
 - **Triggers** are rectangles of tiles whose script runs when the player
@@ -192,7 +204,8 @@ so the elder and the sign say something different once you've met, and a
 "saw pond" flag so the pond's trigger only speaks once. On later visits the
 elder asks whether you'd like an apple, steps back to fetch one (Move
 blocks), counts them in an "apples" variable, and stops at three. A chicken
-wanders in the corner of the garden.
+wanders in the corner of the garden, the water ripples, the hearts beat,
+and a fire crackles in the house.
 
 ## Music
 

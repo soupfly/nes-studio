@@ -23,9 +23,12 @@
 ;                 sceneN_map  width x height tile numbers, row by row
 ;                 sceneN_area (width/2) x (height/2) palette numbers, one per
 ;                             16x16 area, row by row
-;                 sceneN_spr  count, then x, y (2 bytes each), tile, attr
+;                 sceneN_spr  count, then x, y (2 bytes each), tile, attr,
+;                             animation clock
 ;                 sceneN_act  count, then x, y (2 bytes each), tile, attr,
-;                             flags, facing, script pointer (10 bytes each)
+;                             flags, facing, animation clock, script pointer
+;                             (11 bytes each)
+;   anims.inc     animation clocks and animated background tiles (anim.s)
 ;                 sceneN_exit count, then x0, y0, x1, y1 (tiles), to,
 ;                             arrival x, y (2 bytes each)
 ;                 sceneN_trig count, then x0, y0, x1, y1 (tiles), script pointer
@@ -83,7 +86,7 @@ HIT_R = 12
 HIT_T = 8
 HIT_B = 15
 ACTOR_TOP = 4           ; actors block from 4 pixels below their top edge
-ACTOR_SIZE = 10         ; bytes per actor record
+ACTOR_SIZE = 11         ; bytes per actor record
 MAX_ACTORS = 8
 ; act_flags bits (the first three come from the ROM record)
 AF_SHEET    = %00000001 ; has a walk sheet like the player's
@@ -95,7 +98,8 @@ WANDER_RANGE = 32       ; wanderers stay this close to where they started
 PLAYER_ID = $FF         ; actor number scripts use for the player
 EXIT_SIZE = 9           ; bytes per exit record
 TRIG_SIZE = 6           ; bytes per trigger record
-DECOR_SIZE = 6          ; bytes per scene sprite
+DECOR_SIZE = 7          ; bytes per scene sprite
+NO_CLOCK = $FF          ; not animated
 
 ; script opcodes (tools/script.py writes these)
 OP_END   = 0            ; stop
@@ -294,6 +298,7 @@ act_flags: .res MAX_ACTORS
 act_face:  .res MAX_ACTORS
 act_anim:  .res MAX_ACTORS
 act_timer: .res MAX_ACTORS  ; frames until a wanderer's next step
+act_clock: .res MAX_ACTORS  ; animation clock ($FF = none)
 
 .segment "CODE"
 
@@ -337,6 +342,7 @@ reset:
     jsr silence_all
     lda #$0F
     sta $4015           ; pulse 1, pulse 2, triangle and noise on
+    jsr init_clocks
 .if MAPPER = 2
     jsr load_chr_ram
 .endif
@@ -710,6 +716,7 @@ nmi:
     beq @no_updates
     jsr vb_flush
 @no_updates:
+    jsr anim_update
     jsr set_scroll
     jsr music_update
     jsr sfx_update
@@ -742,6 +749,7 @@ irq:
 .include "text.s"
 .include "script.s"
 .include "music.s"
+.include "anim.s"
 
 .segment "RODATA"
 palette_data:   .incbin "palette.bin"
@@ -767,6 +775,7 @@ bank_table:     .byte 0, 1, 2, 3, 4, 5, 6, 7
 .endif
 
 .include "songs.inc"
+.include "anims.inc"
 .include "scenes.inc"
 
 .segment "CHARS"

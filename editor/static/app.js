@@ -236,6 +236,8 @@ function drawTileset() {
   if (ui.bank === "bg") {
     ctx.fillStyle = "#ff3030";
     for (const n of P.solid) if (n < tiles.length) ctx.fillRect((n % 16) * 16 + 11, (n >> 4) * 16 + 1, 4, 4);
+    ctx.fillStyle = "#4fc3f7";                       // animated tiles: a blue mark
+    for (const ta of P.tileAnims) ctx.fillRect((ta.tile % 16) * 16 + 1, (ta.tile >> 4) * 16 + 11, 4, 4);
   } else if (sheetOk(P.player.tile)) {
     const b = P.player.tile;
     ctx.strokeStyle = "#ffeb3b";
@@ -255,6 +257,7 @@ function drawTileset() {
   $("tileinfo").textContent = `Tile ${t} of ${tiles.length}`;
   $("solidbox").style.display = ui.bank === "bg" ? "" : "none";
   $("solid").checked = P.solid.includes(t);
+  buildTileAnim();
 }
 
 // Pixel editor cell size and the tile + pixel under editor pixel (x, y).
@@ -473,7 +476,8 @@ function sceneEdit(e, first) {
       }
       if (s.sprites.length >= MAX_SPRITES) return setStatus(`at most ${MAX_SPRITES} sprites`);
       s.sprites.push({ x: clamp(px - 4, 0, lim.sprX), y: clamp(py - 4, 0, lim.sprY),
-                       tile: ui.tile.sprite, palette: ui.pal.sprite, flipH: false, flipV: false });
+                       tile: ui.tile.sprite, palette: ui.pal.sprite, flipH: false, flipV: false,
+                       frames: 1, speed: 8 });
       ui.sel = { kind: "sprite", i: s.sprites.length - 1 };
       markDirty(); redraw();
       break;
@@ -514,7 +518,8 @@ function sceneEdit(e, first) {
       if (ui.tile.sprite % 16 === 15) return setStatus("an actor's tile can't be in the last column");
       s.actors.push({ name: `Actor ${s.actors.length + 1}`, x: clamp(px - 8, 0, lim.maxX), y: clamp(py - 8, 8, lim.maxY),
                       tile: ui.tile.sprite, palette: ui.pal.sprite, sheet: false, facing: "down",
-                      movement: "still", hidden: false, script: [{ type: "text", text: "" }] });
+                      movement: "still", hidden: false, anim: { frames: 1, speed: 8 },
+                      script: [{ type: "text", text: "" }] });
       ui.sel = { kind: "actor", i: s.actors.length - 1 };
       markDirty(); redraw();
       const ta = document.querySelector("#inspector textarea");
@@ -759,7 +764,79 @@ function textNotes(text) {
   return note;
 }
 
+
+// ---------------------------------------------------------------- animation
+
+const MAX_ANIM_FRAMES = 4, MAX_TILE_ANIMS = 4;
+// Small canvases that animate in the inspector and the tile panel: each entry
+// draws one frame for the current tick (60 a second).
+let animPreviews = [];
+
+function frameAt(tick, frames, speed) { return Math.floor(tick / speed) % frames; }
+
+// An "Animation" row: frames (1-4) and speed, plus a preview canvas.
+function animControls(id, frames, speed) {
+  const fopts = [1, 2, 3, 4].map((n) => `<option value="${n}"${n === frames ? " selected" : ""}>${n === 1 ? "no animation" : n + " frames"}</option>`).join("");
+  return `<div class="row animrow">
+      <label>Animation <select id="${id}frames">${fopts}</select></label>
+      <label>every <input id="${id}speed" type="number" min="1" max="60" value="${speed}"> frames</label>
+      <canvas id="${id}prev" class="animprev" width="40" height="40"></canvas>
+    </div>`;
+}
+
+function tileAnimFor(t) { return P.tileAnims.find((a) => a.tile === t); }
+
+// The "Animate this tile" panel under the BG tile grid.
+function buildTileAnim() {
+  const box = $("tileanim");
+  if (ui.bank !== "bg") { box.innerHTML = ""; animPreviews = animPreviews.filter((f) => !f.tile); return; }
+  const t = ui.tile.bg, ta = tileAnimFor(t);
+  if (!ta) {
+    box.innerHTML = `<div class="row"><button id="tanimadd" class="small">Animate this tile</button>
+      <span class="hint">Every copy on the map shows a few tiles in turn (needs UxROM: Auto picks it).</span></div>`;
+    $("tanimadd").onclick = () => {
+      if (P.tileAnims.length >= MAX_TILE_ANIMS) return setStatus(`at most ${MAX_TILE_ANIMS} animated tiles`);
+      const next = Math.min(t + 1, MAX_BG_TILES - 1);
+      P.tileAnims.push({ tile: t, frames: [t, next], speed: 16 });
+      markDirty(); redraw();
+    };
+    animPreviews = animPreviews.filter((f) => !f.tile);
+    return;
+  }
+  const inputs = ta.frames.map((f, i) => i === 0
+    ? `<span class="framebase">${f}</span>`
+    : `<input class="tanimframe" data-i="${i}" type="number" min="0" max="${MAX_BG_TILES - 1}" value="${f}">`).join(" ");
+  box.innerHTML = `
+    <div class="row"><b>Animated:</b> frames ${inputs}
+      ${ta.frames.length < MAX_ANIM_FRAMES ? '<button id="tanimmore" class="small">+ frame</button>' : ""}
+      ${ta.frames.length > 2 ? '<button id="tanimless" class="small">&minus; frame</button>' : ""}</div>
+    <div class="row"><label>every <input id="tanimspeed" type="number" min="1" max="60" value="${ta.speed}"> frames</label>
+      <canvas id="tanimprev" class="animprev" width="32" height="32"></canvas>
+      <button id="tanimstop" class="small danger">Stop animating</button></div>
+    <p class="hint">Frame 1 is the tile itself; type the tile numbers of the others. Needs UxROM (Auto picks it).</p>`;
+  box.querySelectorAll(".tanimframe").forEach((inp) => {
+    inp.onchange = () => {
+      ta.frames[+inp.dataset.i] = Math.max(0, Math.min(MAX_BG_TILES - 1, Math.round(+inp.value) || 0));
+      markDirty(); redraw();
+    };
+  });
+  if ($("tanimmore")) $("tanimmore").onclick = () => { ta.frames.push(Math.min(ta.frames.at(-1) + 1, MAX_BG_TILES - 1)); markDirty(); redraw(); };
+  if ($("tanimless")) $("tanimless").onclick = () => { ta.frames.pop(); markDirty(); redraw(); };
+  $("tanimspeed").onchange = (e) => { ta.speed = Math.max(1, Math.min(60, Math.round(+e.target.value) || 1)); markDirty(); };
+  $("tanimstop").onclick = () => { P.tileAnims = P.tileAnims.filter((a) => a !== ta); markDirty(); redraw(); };
+  animPreviews = animPreviews.filter((f) => !f.tile);
+  const draw = (tick) => {
+    const c = $("tanimprev");
+    if (!c) return;
+    const g = c.getContext("2d"), f = ta.frames[frameAt(tick, ta.frames.length, ta.speed)];
+    drawTile(g, "bg", f, ui.pal.bg, 0, 0, 4);
+  };
+  draw.tile = true;
+  animPreviews.push(draw);
+}
+
 function buildInspector() {
+  animPreviews = animPreviews.filter((f) => f.tile);
   const box = $("inspector");
   const s = cur();
   const sel = ui.sel;
@@ -778,8 +855,11 @@ function buildInspector() {
         <label>Movement <select id="actormove">${opt("still", "stands still", a.movement)}${opt("wander", "wanders nearby", a.movement)}</select></label>
         <label><input type="checkbox" id="actorhidden"${a.hidden ? " checked" : ""}> Starts hidden</label>
       </div>
+      ${a.sheet ? "" : animControls("actanim", a.anim.frames, a.anim.speed)}
       <p class="hint">${a.sheet ? "Walks and turns using a sheet like the player's, and turns to face the player when talked to."
-                                : "One 16x16 picture, mirrored when it faces left."}
+                                : (a.anim.frames > 1
+                                   ? `Loops through ${a.anim.frames} 16x16 pictures side by side (tiles ${Array.from({ length: a.anim.frames }, (_, k) => a.tile + 2 * k).join(", ")}), mirrored when it faces left.`
+                                   : "One 16x16 picture, mirrored when it faces left. Give it more frames to animate: they're the 16x16 pictures to its right.")}
         ${a.movement === "wander" ? ` Wanders up to ${WANDER_RANGE} pixels from where it starts, stopping at walls, the player and other actors.` : ""}</p>
       <h3>Script: runs when the player talks to them</h3>
       <div id="script"></div>`;
@@ -796,6 +876,26 @@ function buildInspector() {
     $("actorface").onchange = (e) => { a.facing = e.target.value; markDirty(); drawScene(); };
     $("actormove").onchange = (e) => { a.movement = e.target.value; markDirty(); redraw(); };
     $("actorhidden").onchange = (e) => { a.hidden = e.target.checked; markDirty(); drawScene(); };
+    animPreviews = animPreviews.filter((f) => f.tile);
+    if (!a.sheet) {
+      $("actanimframes").onchange = (e) => {
+        const n = +e.target.value;
+        if (n > 1 && a.tile % 16 + 2 * n - 1 > 15) {
+          e.target.value = a.anim.frames;
+          return setStatus(`${n} frames from tile ${a.tile} run past the end of the tile row`);
+        }
+        a.anim.frames = n; markDirty(); buildInspector();
+      };
+      $("actanimspeed").onchange = (e) => { a.anim.speed = Math.max(1, Math.min(60, Math.round(+e.target.value) || 1)); markDirty(); };
+      const draw = (tick) => {
+        const c = $("actanimprev");
+        if (!c) return;
+        const g = c.getContext("2d");
+        g.clearRect(0, 0, 40, 40);
+        drawMeta(g, a.tile + 2 * frameAt(tick, a.anim.frames, a.anim.speed), a.palette, 4, 4, 2, a.facing === "left");
+      };
+      animPreviews.push(draw);
+    }
     $("actordel").onclick = () => deleteActor(sel.i);
     $("actorlook").onclick = () => {
       const t = ui.tile.sprite;
@@ -844,7 +944,27 @@ function buildInspector() {
         <label><input type="checkbox" id="sprfliph"${spr.flipH ? " checked" : ""}> Flip left-right</label>
         <label><input type="checkbox" id="sprflipv"${spr.flipV ? " checked" : ""}> Flip upside down</label>
       </div>
-      <p class="hint">The NES flips sprites for free, so one tile can face either way.</p>`;
+      ${animControls("spranim", spr.frames, spr.speed)}
+      <p class="hint">The NES flips sprites for free, so one tile can face either way.
+        ${spr.frames > 1 ? `Loops through tiles ${spr.tile}-${spr.tile + spr.frames - 1}.` : "Give it more frames to animate: they're the tiles to its right."}</p>`;
+    animPreviews = animPreviews.filter((f) => f.tile);
+    $("spranimframes").onchange = (e) => {
+      const n = +e.target.value;
+      if (spr.tile % 16 + n - 1 > 15) {
+        e.target.value = spr.frames;
+        return setStatus(`${n} frames from tile ${spr.tile} run past the end of the tile row`);
+      }
+      spr.frames = n; markDirty(); buildInspector();
+    };
+    $("spranimspeed").onchange = (e) => { spr.speed = Math.max(1, Math.min(60, Math.round(+e.target.value) || 1)); markDirty(); };
+    animPreviews.push((tick) => {
+      const c = $("spranimprev");
+      if (!c) return;
+      const g = c.getContext("2d");
+      g.clearRect(0, 0, 40, 40);
+      drawTile(g, "sprite", spr.tile + frameAt(tick, spr.frames, spr.speed), spr.palette, 4, 4, 4,
+               { transparent: true, flipH: spr.flipH, flipV: spr.flipV });
+    });
     $("sprfliph").onchange = (e) => { spr.flipH = e.target.checked; markDirty(); drawScene(); };
     $("sprflipv").onchange = (e) => { spr.flipV = e.target.checked; markDirty(); drawScene(); };
     $("sprdel").onclick = () => { s.sprites.splice(sel.i, 1); ui.sel = null; markDirty(); redraw(); };
@@ -1014,7 +1134,11 @@ function wire() {
     P.solid.sort((a, b) => a - b);
     markDirty(); redraw();
   };
-  setInterval(() => { previewTick += 2; drawPreview(); }, 1000 / 30);
+  setInterval(() => {
+    previewTick += 2;
+    drawPreview();
+    for (const draw of animPreviews) draw(previewTick);
+  }, 1000 / 30);
   $("save").onclick = save;
   $("build").onclick = buildRom;
   $("run").onclick = runRom;
