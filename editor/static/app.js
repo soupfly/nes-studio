@@ -15,7 +15,7 @@ const NES_RGB = [
 const MAP_W = 32, MAP_H = 30, SCALE = 2, MAX_SPRITES = 60, SHEET_W = 12;
 const MAX_BG_TILES = 192;   // BG tiles 192-255 hold the text-box font
 const MAX_ACTORS = 8, MAX_EXITS = 16, MAX_TRIGGERS = 16, MAX_SCENES = 20, MAX_TEXT = 1000;
-const FONT_CHARS = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,!?'-:()\"/";
+const FONT_CHARS = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,!?'-:()\"/><+=";
 // player sheet: 2x2-tile frames, 2 tiles apart: down, down, up, up, side, side
 const FACES = [{ name: "down", off: 0 }, { name: "up", off: 4 }, { name: "right", off: 8 }, { name: "left", off: 8, flip: true }];
 const BLANK = () => Array(8).fill("00000000");
@@ -583,7 +583,8 @@ function renameScene() {
 function dropSceneRefs(cmds, gone) {
   return cmds.filter((c) => !(c.type === "scene" && c.scene === gone)).map((c) => {
     if (c.type === "scene" && c.scene > gone) c.scene--;
-    if (c.type === "if") { c.then = dropSceneRefs(c.then, gone); c.else = dropSceneRefs(c.else, gone); }
+    if (c.type === "if" || c.type === "ifVar") { c.then = dropSceneRefs(c.then, gone); c.else = dropSceneRefs(c.else, gone); }
+    if (c.type === "choice") c.options.forEach((o) => { o.then = dropSceneRefs(o.then, gone); });
     return c;
   });
 }
@@ -613,9 +614,14 @@ function deleteScene() {
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 function textNotes(text) {
+  const names = P.variables.map((v) => v.toLowerCase());
+  const missing = [...text.matchAll(/\{([^{}]*)\}/g)].map((m) => m[1].trim())
+    .filter((n) => !names.includes(n.toLowerCase()));
+  text = text.replace(/\{[^{}]*\}/g, "");
   const bad = [...new Set([...text.toUpperCase()].filter((c) => !FONT_CHARS.includes(c) && c !== "\n"))];
   const words = text.trim() ? text.trim().split(/\s+/).length : 0;
-  let note = `${text.length}/${MAX_TEXT} characters, ${words} words. Text shows in capitals; a blank line starts a new page.`;
+  let note = `${text.length}/${MAX_TEXT} characters, ${words} words. Text shows in capitals; a blank line starts a new page; {name} shows a variable.`;
+  if (missing.length) note += ` No variable called: ${missing.map((n) => `{${n}}`).join(" ")}.`;
   if (bad.length) note += ` Not in the font (shown as spaces): ${bad.join(" ")}`;
   return note;
 }
@@ -683,6 +689,7 @@ function startPicking(sceneNo, set) {
 function scriptEnv() {
   return {
     flags: () => P.flags,
+    variables: () => P.variables,
     scenes: () => P.scenes,
     songs: () => P.songs,
     textNotes,

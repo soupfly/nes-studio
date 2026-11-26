@@ -24,7 +24,8 @@
 ;                 sceneN_exit count, then x0, y0, x1, y1 (tiles), to, toX, toY
 ;                 sceneN_trig count, then x0, y0, x1, y1 (tiles), script pointer
 ;                 scripts     bytecode, see "Scripts" below
-;                 text        page count, then PAGE_LINES x LINE_CHARS tiles a page
+;                 text        page count, then PAGE_LINES x LINE_CHARS bytes a page;
+;                             a byte below $20 prints that variable's value
 ;
 ; OAM: slots 0-3 player, then 4 per actor, then the scene's sprites.
 
@@ -81,7 +82,16 @@ OP_JUMP  = 5            ; pointer (2)
 OP_SCENE = 6            ; scene, x, y: go to a scene
 OP_WAIT  = 7            ; frames: pause
 OP_MUSIC = 8            ; song ($FF = stop): play a song
-OP_COUNT = 9
+OP_SETVAR = 9           ; variable, value
+OP_ADDVAR = 10          ; variable, amount (stops at 255)
+OP_SUBVAR = 11          ; variable, amount (stops at 0)
+OP_IFVAR = 12           ; variable, test, value, else pointer (2)
+OP_CHOICE = 13          ; count, prompt line, count x option lines, count x pointers
+OP_COUNT = 14
+
+VAR_MARK_END = $20      ; text bytes below this print a variable
+CHOICE_TOP = BOX_TEXT + 2   ; first answer's row
+CHOICE_COL = 5          ; answers start here; the cursor sits 2 to the left
 
 ; scene_music values
 MUSIC_KEEP = $FE        ; leave whatever is playing
@@ -152,6 +162,16 @@ actors:      .res 2
 exits:       .res 2
 text_ptr:    .res 2
 pages:       .res 1
+text_row:    .res 1     ; text box: row being drawn
+line_row:    .res 1
+line_col:    .res 1     ; first column of a line
+line_len:    .res 1     ; source bytes in a line
+line_left:   .res 1
+num:         .res 1     ; number being printed
+num_place:   .res 1
+num_started: .res 1
+choice_n:    .res 1     ; answers in a choice
+choice_i:    .res 1     ; answer the cursor is on
 job_len:     .res 1     ; VRAM job for the next NMI: up to 32 bytes
 job_addr:    .res 2
 triggers:    .res 2
@@ -163,7 +183,8 @@ oam: .res 256           ; shadow OAM, copied to the PPU every NMI
 
 .segment "BSS"
 job_buf: .res 32
-flags:   .res 8         ; 64 flags, cleared at power-on
+flags:   .res 8         ; 64 flags, cleared at power-on ($0320)
+vars:    .res 32        ; 32 variables, cleared at power-on ($0328)
 
 .segment "CODE"
 
@@ -931,9 +952,44 @@ try_talk:
 @none:
     rts
 
-; Open a text box, show each page of text_ptr until A is pressed, then
-; put the scene back. Runs its own frame loop.
+; Show each page of the text at text_ptr in a text box, waiting for A after
+; each, then put the scene back. Runs its own frame loop.
 show_text:
+    jsr open_box
+    ldy #0
+    lda (text_ptr),y
+    sta pages
+    jsr next_text_byte
+    lda #2
+    sta line_col
+    lda #LINE_CHARS
+    sta line_len
+@page:
+    lda #BOX_TEXT
+    sta text_row
+@line:
+    lda text_row
+    jsr put_line
+    inc text_row
+    inc text_row
+    lda text_row
+    cmp #BOX_TEXT + PAGE_LINES * 2
+    bne @line
+    jsr wait_a
+    dec pages
+    bne @page
+    jmp close_box
+
+wait_a:
+    jsr wait_frame
+    jsr read_joypad
+    lda pressed
+    and #BTN_A
+    beq wait_a
+    rts
+
+; Draw the empty text box (one row per frame) and hide sprites under it.
+open_box:
     inc in_text
     jsr hide_box_sprites
 
@@ -944,16 +1000,16 @@ show_text:
     lda #BOX_TOP
     jsr queue_row
     lda #BOX_TOP + 1
-    sta tmp2
+    sta text_row
 @sides:
     lda #BOX_L
     ldx #TILE_SPACE
     ldy #BOX_R
     jsr make_row
-    lda tmp2
+    lda text_row
     jsr queue_row
-    inc tmp2
-    lda tmp2
+    inc text_row
+    lda text_row
     cmp #BOX_BOTTOM
     bne @sides
     lda #BOX_BL
@@ -974,54 +1030,19 @@ show_text:
     lda #>BOX_ATTR_ADDR
     sta job_addr+1
     lda #BOX_ATTR_LEN
-    jsr queue_job
+    jmp queue_job
 
-    ldy #0
-    lda (text_ptr),y
-    sta pages
-    jsr next_text_byte
-@page:
-    lda #BOX_TEXT
-    sta tmp2
-@line:
-    lda #BOX_L
-    ldx #TILE_SPACE
-    ldy #BOX_R
-    jsr make_row
-    ldx #2
-@char:
-    ldy #0
-    lda (text_ptr),y
-    sta job_buf,x
-    jsr next_text_byte
-    inx
-    cpx #2 + LINE_CHARS
-    bne @char
-    lda tmp2
-    jsr queue_row
-    inc tmp2
-    inc tmp2
-    lda tmp2
-    cmp #BOX_TEXT + PAGE_LINES * 2
-    bne @line
-@wait_a:
-    jsr wait_frame
-    jsr read_joypad
-    lda pressed
-    and #BTN_A
-    beq @wait_a
-    dec pages
-    bne @page
-
-    lda #BOX_TOP            ; put the scene's rows back
-    sta tmp2
+; Put the scene's rows, attributes and sprites back after a text box.
+close_box:
+    lda #BOX_TOP
+    sta text_row
 @restore:
-    lda tmp2
+    lda text_row
     jsr copy_scene_row
-    lda tmp2
+    lda text_row
     jsr queue_row
-    inc tmp2
-    lda tmp2
+    inc text_row
+    lda text_row
     cmp #BOX_BOTTOM + 1
     bne @restore
     lda scene_nt            ; and its attributes
@@ -1048,6 +1069,79 @@ show_text:
     lda #0
     sta in_text
     sta pressed
+    rts
+
+; Draw line_len bytes of text from text_ptr on box row A, starting at
+; column line_col, and move text_ptr past them. A byte below VAR_MARK_END
+; prints that variable as a number; anything past column 29 is dropped
+; (only padding spaces can reach it).
+put_line:
+    sta line_row
+    lda #BOX_L
+    ldx #TILE_SPACE
+    ldy #BOX_R
+    jsr make_row
+    ldx line_col            ; X = column being written
+    lda line_len
+    sta line_left
+@char:
+    ldy #0
+    lda (text_ptr),y
+    cmp #VAR_MARK_END
+    bcs @plain
+    jsr put_number
+    jmp @next
+@plain:
+    cpx #30
+    bcs @next
+    sta job_buf,x
+    inx
+@next:
+    jsr next_text_byte
+    dec line_left
+    bne @char
+    lda line_row
+    jmp queue_row
+
+; Write variable A in decimal at job_buf+X, without leading zeros; X moves on.
+put_number:
+    tay
+    lda vars,y
+    sta num
+    lda #0
+    sta num_started
+    lda #100
+    jsr put_digit
+    lda #10
+    jsr put_digit
+    inc num_started         ; always show the ones digit
+    lda #1
+put_digit:                  ; A = place value
+    sta num_place
+    ldy #0
+@count:
+    lda num
+    cmp num_place
+    bcc @counted
+    sbc num_place
+    sta num
+    iny
+    bne @count
+@counted:
+    tya
+    bne @print
+    lda num_started
+    beq @done               ; a leading zero
+@print:
+    inc num_started
+    tya
+    clc
+    adc #TILE_0
+    cpx #30
+    bcs @done
+    sta job_buf,x
+    inx
+@done:
     rts
 
 next_text_byte:
@@ -1239,6 +1333,183 @@ op_wait:
     bne @loop
     lda #2
     jmp script_next
+
+op_setvar:
+    ldy #1
+    lda (script_ptr),y
+    tax
+    iny
+    lda (script_ptr),y
+    sta vars,x
+    lda #3
+    jmp script_next
+
+op_addvar:
+    ldy #1
+    lda (script_ptr),y
+    tax
+    iny
+    lda (script_ptr),y
+    clc
+    adc vars,x
+    bcc @store
+    lda #255                ; stop at 255
+@store:
+    sta vars,x
+    lda #3
+    jmp script_next
+
+op_subvar:
+    ldy #1
+    lda (script_ptr),y
+    tax
+    iny
+    lda vars,x
+    sec
+    sbc (script_ptr),y
+    bcs @store
+    lda #0                  ; stop at 0
+@store:
+    sta vars,x
+    lda #3
+    jmp script_next
+
+; variable, test (0 =, 1 !=, 2 <, 3 >=, 4 >, 5 <=), value, else pointer
+op_ifvar:
+    ldy #1
+    lda (script_ptr),y
+    tax
+    lda vars,x
+    ldy #3
+    cmp (script_ptr),y
+    beq @equal
+    bcc @less
+    lda #4                  ; greater
+    bne @compared
+@equal:
+    lda #2
+    bne @compared
+@less:
+    lda #1
+@compared:
+    sta tmp
+    ldy #2
+    lda (script_ptr),y
+    tax
+    lda test_masks,x
+    and tmp
+    beq @else
+    lda #6
+    jmp script_next
+@else:
+    ldy #4
+    jmp script_goto
+
+; Show a question and answers; Up/Down move the cursor, A picks one and
+; the script carries on at that answer's blocks.
+op_choice:
+    ldy #1
+    lda (script_ptr),y
+    sta choice_n
+    lda script_ptr          ; the lines start after the count
+    clc
+    adc #2
+    sta text_ptr
+    lda script_ptr+1
+    adc #0
+    sta text_ptr+1
+    jsr open_box
+    lda #2
+    sta line_col
+    lda #LINE_CHARS
+    sta line_len
+    lda #BOX_TEXT
+    jsr put_line            ; the question (blank if none)
+    lda #CHOICE_COL
+    sta line_col
+    lda #OPTION_CHARS
+    sta line_len
+    lda #0
+    sta choice_i
+@answer:
+    lda choice_i
+    clc
+    adc #CHOICE_TOP
+    jsr put_line
+    inc choice_i
+    lda choice_i
+    cmp choice_n
+    bne @answer             ; text_ptr is now at the answers' pointers
+    lda #0
+    sta choice_i
+    jsr draw_cursor
+@input:
+    jsr wait_frame
+    jsr read_joypad
+    lda pressed
+    and #BTN_A
+    bne @chosen
+    lda pressed
+    and #BTN_DOWN
+    beq @not_down
+    lda choice_i
+    clc
+    adc #1
+    cmp choice_n
+    bcs @input              ; already on the last answer
+    jsr erase_cursor
+    inc choice_i
+    jsr draw_cursor
+    jmp @input
+@not_down:
+    lda pressed
+    and #BTN_UP
+    beq @input
+    lda choice_i
+    beq @input              ; already on the first answer
+    jsr erase_cursor
+    dec choice_i
+    jsr draw_cursor
+    jmp @input
+@chosen:
+    jsr close_box
+    lda choice_i
+    asl a
+    tay
+    lda (text_ptr),y
+    tax
+    iny
+    lda (text_ptr),y
+    sta script_ptr+1
+    stx script_ptr
+    jmp run_script
+
+draw_cursor:
+    lda #TILE_CURSOR
+    bne put_cursor
+erase_cursor:
+    lda #TILE_SPACE
+put_cursor:                 ; A = tile, at the current answer's row
+    sta job_buf
+    lda choice_i
+    clc
+    adc #CHOICE_TOP
+    pha
+    lsr a
+    lsr a
+    lsr a
+    ora #$20
+    sta job_addr+1
+    pla
+    asl a
+    asl a
+    asl a
+    asl a
+    asl a
+    ora #CHOICE_COL - 2
+    sta job_addr
+    lda #1
+    jmp queue_job
 
 ; flag number at script offset 1 -> X = byte in flags, A = its bit
 flag_bit:
@@ -1495,7 +1766,8 @@ probe_dx:       .byte 8, 8, 18, <-3 ; point just in front of the player
 probe_dy:       .byte 20, 3, 12, 12
 bit_mask:       .byte $01, $02, $04, $08, $10, $20, $40, $80
 op_table:       .word op_end, op_text, op_set, op_clear, op_if, op_jump, op_scene, op_wait
-                .word op_music
+                .word op_music, op_setvar, op_addvar, op_subvar, op_ifvar, op_choice
+test_masks:     .byte 2, 5, 1, 6, 4, 3  ; = != < >= > <= as less/equal/greater bits
 .if MAPPER = 2
 bank_table:     .byte 0, 1, 2, 3, 4, 5, 6, 7
 .endif

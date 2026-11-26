@@ -4,6 +4,7 @@
 // renderScript(container, cmds, env) draws an editable script. cmds is the
 // project's own list and is changed in place. env supplies:
 //   flags()            the project's flag names (a live array)
+//   variables()        the project's variable names (a live array)
 //   scenes()           the project's scenes
 //   changed(rebuild)   called after every edit; rebuild = layout changed
 //   songs()            the project's songs
@@ -15,12 +16,21 @@ const BLOCK_TYPES = {
   setFlag: { label: "Set flag", make: (env) => ({ type: "setFlag", flag: firstFlag(env) }) },
   clearFlag: { label: "Clear flag", make: (env) => ({ type: "clearFlag", flag: firstFlag(env) }) },
   if: { label: "If flag is set", make: (env) => ({ type: "if", flag: firstFlag(env), then: [], else: [] }) },
+  setVar: { label: "Set variable", make: (env) => ({ type: "setVar", var: firstVar(env), value: 0 }) },
+  changeVar: { label: "Change variable", make: (env) => ({ type: "changeVar", var: firstVar(env), amount: 1 }) },
+  ifVar: { label: "If variable", make: (env) => ({ type: "ifVar", var: firstVar(env), test: ">=", value: 1, then: [], else: [] }) },
+  choice: {
+    label: "Choice",
+    make: () => ({ type: "choice", text: "", options: [{ label: "Yes", then: [] }, { label: "No", then: [] }] }),
+  },
   scene: { label: "Go to scene", make: () => ({ type: "scene", scene: 0, x: 120, y: 112 }) },
   wait: { label: "Wait", make: () => ({ type: "wait", frames: 30 }) },
   playSong: { label: "Play song", make: () => ({ type: "playSong", song: 0 }) },
   stopMusic: { label: "Stop music", make: () => ({ type: "stopMusic" }) },
 };
-const MAX_FLAGS = 64;
+const MAX_FLAGS = 64, MAX_VARS = 32;
+const VAR_TESTS = [["==", "="], ["!=", "\u2260"], ["<", "<"], [">=", "\u2265"], [">", ">"], ["<=", "\u2264"]];
+const LINE_CHARS = 28, OPTION_CHARS = 24;
 
 // What is being dragged: {make: type} for a new block, or {list, index} to move one.
 let blockDrag = null;
@@ -31,6 +41,22 @@ function firstFlag(env) {
   return 0;
 }
 
+function firstVar(env) {
+  const vars = env.variables();
+  if (!vars.length) vars.push("count");
+  return 0;
+}
+
+// The block lists inside a block (same as branches() in tools/script.py).
+function branchesOf(cmd) {
+  if (cmd.type === "if" || cmd.type === "ifVar") return [cmd.then, cmd.else];
+  if (cmd.type === "choice") return cmd.options.map((o) => o.then);
+  return [];
+}
+
+// How many cells a line takes on screen: {variables} count as 3.
+function lineWidth(text) { return text.replace(/\{[^{}]*\}/g, "###").length; }
+
 function el(tag, cls, text) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -40,9 +66,7 @@ function el(tag, cls, text) {
 
 // A list that contains `node`'s own children can't be a drop target for it.
 function containsList(cmd, list) {
-  if (cmd.type !== "if") return false;
-  return cmd.then === list || cmd.else === list ||
-         cmd.then.some((c) => containsList(c, list)) || cmd.else.some((c) => containsList(c, list));
+  return branchesOf(cmd).some((b) => b === list || b.some((c) => containsList(c, list)));
 }
 
 function dropInto(list, index, env) {
@@ -99,6 +123,53 @@ function flagSelect(cmd, env) {
   return sel;
 }
 
+function varSelect(cmd, env) {
+  const sel = el("select");
+  env.variables().forEach((name, i) => {
+    const o = el("option", "", name);
+    o.value = i;
+    sel.appendChild(o);
+  });
+  const add = el("option", "", "+ new variable...");
+  add.value = "new";
+  sel.appendChild(add);
+  sel.value = cmd.var;
+  sel.onchange = () => {
+    if (sel.value !== "new") { cmd.var = +sel.value; env.changed(false); return; }
+    const vars = env.variables();
+    let name = vars.length < MAX_VARS && prompt("Name for the new variable (use it in text as {name}):", "coins");
+    name = name && name.trim().replace(/[{}]/g, "");
+    if (name && vars.some((v) => v.toLowerCase() === name.toLowerCase())) {
+      alert(`There's already a variable called ${name}.`);
+    } else if (name) {
+      vars.push(name);
+      cmd.var = vars.length - 1;
+    }
+    env.changed(true);
+  };
+  return sel;
+}
+
+// A one-line text box with a live "too long" warning.
+function lineInput(obj, key, width, placeholder, env) {
+  const wrap = el("span", "lineinput");
+  const inp = el("input");
+  inp.value = obj[key];
+  inp.placeholder = placeholder;
+  inp.size = width + 4;
+  const warn = el("span", "hint warn");
+  const check = () => {
+    const w = lineWidth(inp.value);
+    warn.textContent = w > width ? ` ${w}/${width}: too long for one line` : "";
+  };
+  inp.oninput = () => { obj[key] = inp.value; check(); env.changed(false); };
+  inp.addEventListener("mousedown", (e) => e.stopPropagation());
+  check();
+  wrap.appendChild(inp);
+  wrap.appendChild(warn);
+  return wrap;
+}
+
 function numInput(cmd, key, lo, hi, env) {
   const inp = el("input");
   inp.type = "number";
@@ -106,7 +177,8 @@ function numInput(cmd, key, lo, hi, env) {
   inp.max = hi;
   inp.value = cmd[key];
   inp.onchange = () => {
-    cmd[key] = Math.max(lo, Math.min(hi, Math.round(+inp.value || lo)));
+    const v = Math.round(+inp.value);
+    cmd[key] = Math.max(lo, Math.min(hi, Number.isFinite(v) ? v : lo));
     inp.value = cmd[key];
     env.changed(false);
   };
@@ -146,6 +218,66 @@ function renderBlock(cmd, list, index, env) {
       ta.addEventListener("blur", () => { b.draggable = true; });
       b.appendChild(ta);
       b.appendChild(note);
+      break;
+    }
+    case "setVar":
+      head.appendChild(varSelect(cmd, env));
+      head.appendChild(el("span", "", "to"));
+      head.appendChild(numInput(cmd, "value", 0, 255, env));
+      b.appendChild(head);
+      break;
+    case "changeVar":
+      head.appendChild(varSelect(cmd, env));
+      head.appendChild(el("span", "", "by"));
+      head.appendChild(numInput(cmd, "amount", -255, 255, env));
+      head.appendChild(el("span", "small-note", "(minus takes away; stops at 0 and 255)"));
+      b.appendChild(head);
+      break;
+    case "ifVar": {
+      head.appendChild(varSelect(cmd, env));
+      const test = el("select");
+      for (const [value, label] of VAR_TESTS) {
+        const o = el("option", "", label);
+        o.value = value;
+        test.appendChild(o);
+      }
+      test.value = cmd.test;
+      test.onchange = () => { cmd.test = test.value; env.changed(false); };
+      head.appendChild(test);
+      head.appendChild(numInput(cmd, "value", 0, 255, env));
+      b.appendChild(head);
+      for (const branch of ["then", "else"]) {
+        b.appendChild(el("div", "branch-label", branch === "then" ? "then" : "otherwise"));
+        b.appendChild(renderList(cmd[branch], env, true));
+      }
+      break;
+    }
+    case "choice": {
+      b.appendChild(head);
+      const q = el("div", "choice-q");
+      q.appendChild(el("span", "", "Question "));
+      q.appendChild(lineInput(cmd, "text", LINE_CHARS, "optional, one line", env));
+      b.appendChild(q);
+      cmd.options.forEach((opt, i) => {
+        const row = el("div", "branch-label answer");
+        row.appendChild(el("span", "", `answer ${i + 1} `));
+        row.appendChild(lineInput(opt, "label", OPTION_CHARS, "what the player picks", env));
+        if (cmd.options.length > 2) {
+          const del = el("button", "small danger", "\u00d7");
+          del.title = "Remove this answer and its blocks";
+          del.onclick = () => { cmd.options.splice(i, 1); env.changed(true); };
+          row.appendChild(del);
+        }
+        b.appendChild(row);
+        b.appendChild(renderList(opt.then, env, true));
+      });
+      if (cmd.options.length < 4) {
+        const add = el("button", "small", "+ answer");
+        add.onclick = () => { cmd.options.push({ label: "", then: [] }); env.changed(true); };
+        const r = el("div", "row");
+        r.appendChild(add);
+        b.appendChild(r);
+      }
       break;
     }
     case "setFlag":

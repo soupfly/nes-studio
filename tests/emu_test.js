@@ -72,7 +72,6 @@ check("text box shows the text", boxText() === "C1 C8", `row 22 starts ${boxText
 const y0 = rd(3);
 hold({ down: true }, 10);
 check("player can't move while reading", rd(3) === y0, pos());
-if (process.argv[3]) savePPM(process.argv[3]);
 
 pressA();
 pressA();
@@ -81,11 +80,32 @@ pressA();
 check("last A closes the box", rd(6) === 0, `in_text ${rd(6)}`);
 check("scene is put back", nes.ppuRead(row22 + 2) === 6, `row 22 col 2 tile ${nes.ppuRead(row22 + 2)}, want 6`);
 
+// talking again: a choice. Variables are at $0328 ("apples" is the first).
+const cell = (row, col) => nes.ppuRead(0x2000 + row * 32 + col);
 hold({ A: true }, 2);
 hold({}, 25);
 check("flag changes what the elder says", rd(6) !== 0 && boxText() === "C2 C1", `text starts ${boxText()}, want C2 C1 (BA)`);
+check("choice shows the cursor on the first answer", cell(24, 3) === 0xF0 && cell(25, 3) === 0xC0,
+  `row 24 ${hex(cell(24, 3))} row 25 ${hex(cell(25, 3))}`);
+hold({ A: true }, 2);
+hold({}, 40);
+check("choosing Yes adds an apple", nes.ram[0x328] === 1, `apples ${nes.ram[0x328]}`);
+check("text shows the variable", boxText() === "C8 C5" && cell(22, 24) === 0xDC,
+  `text starts ${boxText()}, column 24 ${hex(cell(22, 24))}, want C8 C5 and DC (1)`);
+if (process.argv[3]) savePPM(process.argv[3]);
 pressA();
 check("one-page text closes on A", rd(6) === 0, `in_text ${rd(6)}`);
+hold({ A: true }, 2);
+hold({}, 25);
+hold({ down: true }, 2);
+hold({}, 6);
+check("down moves the cursor", cell(24, 3) === 0xC0 && cell(25, 3) === 0xF0,
+  `row 24 ${hex(cell(24, 3))} row 25 ${hex(cell(25, 3))}`);
+hold({ A: true }, 2);
+hold({}, 40);
+check("No takes the other answer", nes.ram[0x328] === 1 && boxText() === "D3 D5",
+  `apples ${nes.ram[0x328]}, text starts ${boxText()}, want 1 and D3 D5 (SU)`);
+pressA();
 
 hold({ down: true }, 100);
 check("door leads back to the garden", rd(5) === 0 && rd(3) >= 40 && rd(3) < 60, pos());

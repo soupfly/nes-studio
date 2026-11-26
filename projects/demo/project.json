@@ -1,5 +1,5 @@
 {
-  "format": 5,
+  "format": 6,
   "name": "Demo",
   "palettes": {
     "bg": [
@@ -85,6 +85,7 @@
     "met elder",
     "saw pond"
   ],
+  "variables": ["apples"],
   "mapper": "auto",
   "songs": [
     {
@@ -345,8 +346,47 @@
               "flag": 0,
               "then": [
                 {
-                  "type": "text",
-                  "text": "Back again? The garden is lovely this time of year."
+                  "type": "choice",
+                  "text": "Back again! Want an apple?",
+                  "options": [
+                    {
+                      "label": "Yes please",
+                      "then": [
+                        {
+                          "type": "ifVar",
+                          "var": 0,
+                          "test": ">=",
+                          "value": 3,
+                          "then": [
+                            {
+                              "type": "text",
+                              "text": "You have {apples} already! Leave some for the birds."
+                            }
+                          ],
+                          "else": [
+                            {
+                              "type": "changeVar",
+                              "var": 0,
+                              "amount": 1
+                            },
+                            {
+                              "type": "text",
+                              "text": "Here you go! You have {apples} apples now."
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "label": "No thanks",
+                      "then": [
+                        {
+                          "type": "text",
+                          "text": "Suit yourself."
+                        }
+                      ]
+                    }
+                  ]
                 }
               ],
               "else": [

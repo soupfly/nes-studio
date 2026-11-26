@@ -115,7 +115,8 @@ class EncodeTests(unittest.TestCase):
             with open(path, "w") as f:
                 f.write(project.dumps(v1))
             q = project.load(path)
-        self.assertEqual(q["format"], 5)
+        self.assertEqual(q["format"], 6)
+        self.assertEqual(q["variables"], [])
         self.assertEqual(q["mapper"], "auto")
         self.assertEqual(q["songs"], [])
         self.assertEqual(q["scenes"][0]["music"], project.MUSIC_KEEP)
@@ -167,7 +168,7 @@ class EncodeTests(unittest.TestCase):
         for _ in range(script.MAX_DEPTH + 2):
             cmds = [{"type": "if", "flag": 0, "then": cmds, "else": []}]
         with self.assertRaises(script.ScriptError):
-            script.validate(cmds, "s", 1, 1)
+            script.validate(cmds, "s", {"flags": 1, "scenes": 1})
 
     def test_song_encoding(self):
         song = music.blank_song("t", rows=4, speed=100)
@@ -227,6 +228,61 @@ class EncodeTests(unittest.TestCase):
         p["scenes"][0]["triggers"][0]["script"] = [{"type": "playSong", "song": 5}]
         with self.assertRaises(project.ProjectError):
             project.validate(p)
+
+    def test_variables_in_text(self):
+        data = font.encode_text("You have {Apples} apples", ["coins", "apples"])
+        line = data[1:1 + font.LINE_CHARS]
+        self.assertEqual(line[:9], bytes(font.TILE[c] for c in "YOU HAVE "))
+        self.assertEqual(line[9], 1)                     # variable 1 = apples
+        self.assertEqual(line[10], font.TILE[" "])
+        # wrapping leaves 3 cells for the number
+        pages = font.wrap(font.with_variables("x" * 25 + " {a}", ["a"])[0])
+        self.assertEqual(len(pages[0]), 2)
+
+    def test_compiles_variables_and_choice(self):
+        cmds = [
+            {"type": "setVar", "var": 2, "value": 7},
+            {"type": "changeVar", "var": 2, "amount": -3},
+            {"type": "ifVar", "var": 2, "test": "<=", "value": 4,
+             "then": [{"type": "changeVar", "var": 2, "amount": 10}], "else": []},
+            {"type": "choice", "text": "Pick", "options": [
+                {"label": "One", "then": [{"type": "wait", "frames": 1}]},
+                {"label": "Two", "then": []}]},
+        ]
+        script.validate(cmds, "s", {"variables": 3})
+        lines = script.compile_script(cmds, "s", [])
+        self.assertIn(f"    .byte {script.OP_SETVAR}, 2, 7", lines)
+        self.assertIn(f"    .byte {script.OP_SUBVAR}, 2, 3", lines)
+        self.assertIn(f"    .byte {script.OP_IFVAR}, 2, {script.TESTS.index('<=')}, 4", lines)
+        self.assertIn(f"    .byte {script.OP_CHOICE}, 2", lines)
+        self.assertIn("    .word s_ans2_0, s_ans2_1", lines)
+        # the size estimate matches the bytes written
+        n = sum(len(l.split(",")) for l in lines if l.startswith("    .byte"))
+        n += 2 * sum(len(l.split(",")) for l in lines if l.startswith("    .word"))
+        self.assertEqual(script.size(cmds), n)
+
+    def test_rejects_bad_variable_blocks(self):
+        ctx = {"variables": 1, "variable_names": ["coins"]}
+        bad = [
+            [{"type": "setVar", "var": 1, "value": 0}],
+            [{"type": "changeVar", "var": 0, "amount": 300}],
+            [{"type": "ifVar", "var": 0, "test": "~", "value": 1, "then": [], "else": []}],
+            [{"type": "choice", "text": "", "options": [{"label": "only", "then": []}]}],
+            [{"type": "choice", "text": "x" * 29, "options": [
+                {"label": "a", "then": []}, {"label": "b", "then": []}]}],
+            [{"type": "choice", "text": "", "options": [
+                {"label": "y" * 22 + " {coins}", "then": []}, {"label": "b", "then": []}]}],
+        ]
+        for cmds in bad:
+            with self.assertRaises(script.ScriptError, msg=cmds):
+                script.validate(cmds, "s", ctx)
+        with self.assertRaises(script.ScriptError):
+            script.validate([{"type": "setVar", "var": 0, "value": 0}], "s", {})
+
+    def test_warns_about_unknown_variables(self):
+        p = project.default_project()
+        p["scenes"][0]["triggers"][0]["script"] = [{"type": "text", "text": "You have {gold}"}]
+        self.assertIn("no variable called {gold}", "\n".join(build.warnings(p)))
 
     def test_rejects_exit_to_missing_scene(self):
         p = project.default_project()

@@ -215,7 +215,8 @@ function deleteSong() {
 function dropSongRefs(cmds, gone) {
   return cmds.filter((c) => !(c.type === "playSong" && c.song === gone)).map((c) => {
     if (c.type === "playSong" && c.song > gone) c.song--;
-    if (c.type === "if") { c.then = dropSongRefs(c.then, gone); c.else = dropSongRefs(c.else, gone); }
+    if (c.type === "if" || c.type === "ifVar") { c.then = dropSongRefs(c.then, gone); c.else = dropSongRefs(c.else, gone); }
+    if (c.type === "choice") c.options.forEach((o) => { o.then = dropSongRefs(o.then, gone); });
     return c;
   });
 }

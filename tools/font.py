@@ -6,9 +6,14 @@ with background palette 3: colour 3 for letters and the bright border line,
 colour 2 for the inner border line, colour 0 behind.
 """
 
+import re
+
 FONT_BASE = 0xC0                # first reserved BG tile
 LINE_CHARS = 28                 # characters per text-box line
 PAGE_LINES = 3                  # lines per page
+OPTION_CHARS = 24               # characters per answer in a choice
+NUMBER_WIDTH = 3                # room a {variable} takes when wrapping (0-255)
+MAX_VARS = 32                   # text bytes 0-31 print variables
 
 _GLYPHS = {
     "A": ".###.|#...#|#...#|#####|#...#|#...#|#...#",
@@ -58,6 +63,10 @@ _GLYPHS = {
     ")": ".#...|..#..|...#.|...#.|...#.|..#..|.#...",
     '"': ".#.#.|.#.#.|.#.#.|.....|.....|.....|.....",
     "/": "....#|....#|...#.|..#..|.#...|#....|#....",
+    ">": "#....|.#...|..#..|...#.|..#..|.#...|#....",
+    "<": "...#.|..#..|.#...|#....|.#...|..#..|...#.",
+    "+": ".....|..#..|..#..|#####|..#..|..#..|.....",
+    "=": ".....|.....|#####|.....|#####|.....|.....",
 }
 
 CHARS = " " + "".join(_GLYPHS)          # tile FONT_BASE + i draws CHARS[i]
@@ -128,8 +137,10 @@ def wrap(text):
     return pages or [[""]]
 
 
-def encode_text(text):
-    """Text -> bytes: page count, then PAGE_LINES x LINE_CHARS tiles per page."""
+def encode_text(text, variables=()):
+    """Text -> bytes: page count, then PAGE_LINES x LINE_CHARS bytes per page.
+    {name} prints that variable."""
+    text, _ = with_variables(text, variables)
     pages = wrap(text)
     if len(pages) > 255:
         raise ValueError("text is too long (more than 255 pages)")
@@ -137,18 +148,76 @@ def encode_text(text):
     for page in pages:
         for i in range(PAGE_LINES):
             line = page[i] if i < len(page) else ""
-            out += bytes(TILE.get(ch, TILE_SPACE) for ch in line.ljust(LINE_CHARS))
+            out += encode_line(line, LINE_CHARS)
     return bytes(out)
 
 
+_VAR_RE = re.compile(r"\{([^{}]*)\}")
+_PLACEHOLDER = 0xE000          # private-use characters stand in for {variable}s
+
+
+def with_variables(text, variables):
+    """Replace {name} with NUMBER_WIDTH placeholder characters, so wrapping
+    leaves room for the number. Returns (text, unknown names)."""
+    unknown = []
+
+    def sub(m):
+        name = m.group(1).strip()
+        for i, v in enumerate(variables):
+            if v.lower() == name.lower():
+                return chr(_PLACEHOLDER + i) * NUMBER_WIDTH
+        unknown.append(name)
+        return m.group(0)
+    return _VAR_RE.sub(sub, text), unknown
+
+
+def _is_var(ch):
+    return _PLACEHOLDER <= ord(ch) < _PLACEHOLDER + MAX_VARS
+
+
+def encode_line(line, width):
+    """A wrapped line -> exactly `width` bytes: tiles, with one byte (the
+    variable's number) for each placeholder run, padded with spaces."""
+    out = bytearray()
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if _is_var(ch):
+            out.append(ord(ch) - _PLACEHOLDER)
+            run = 1
+            while run < NUMBER_WIDTH and i + run < len(line) and line[i + run] == ch:
+                run += 1
+            i += run
+            continue
+        out.append(TILE.get(ch, TILE_SPACE))
+        i += 1
+    return bytes(out[:width]).ljust(width, bytes([TILE_SPACE]))
+
+
+def single_line(text, width, variables=()):
+    """Text for one line (a choice's question or answer) -> `width` bytes."""
+    t, _ = with_variables(text.upper().replace("\n", " "), variables)
+    return encode_line(t, width)
+
+
+def line_width(text, variables=()):
+    """How many cells a line of text takes, counting {variables} as 3."""
+    t, _ = with_variables(text.replace("\n", " "), variables)
+    return len(t)
+
+
 def unknown_chars(text):
+    text = _VAR_RE.sub("", text)
     return sorted({ch for ch in text.upper() if ch not in TILE and ch not in " \n\r"})
 
 
 def constants_inc():
     """ca65 constants the engine uses for the text box."""
     lines = [f"TILE_SPACE = ${TILE_SPACE:02X}",
+             f"TILE_0 = ${TILE['0']:02X}",
+             f"TILE_CURSOR = ${TILE['>']:02X}",
              f"LINE_CHARS = {LINE_CHARS}",
-             f"PAGE_LINES = {PAGE_LINES}"]
+             f"PAGE_LINES = {PAGE_LINES}",
+             f"OPTION_CHARS = {OPTION_CHARS}"]
     lines += [f"BOX_{name} = ${num:02X}" for name, (num, _) in BOX.items()]
     return "\n".join(lines) + "\n"

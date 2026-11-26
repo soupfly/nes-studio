@@ -79,13 +79,34 @@ press_a()                                  -- close
 check("last A closes the box", rd(0x06) == 0, "in_text " .. rd(0x06))
 check("scene is put back", ppu.readbyte(row22 + 2) == 6, string.format("row 22 col 2 tile %d, want 6", ppu.readbyte(row22 + 2)))
 
--- talking again takes the other branch of the elder's "if met elder" block
+-- talking again takes the other branch of the elder's "if met elder" block:
+-- a choice. Variables are at $0328 ("apples" is the first).
+local function cell(row, col) return ppu.readbyte(0x2000 + row * 32 + col) end
 hold({ A = true }, 2)
 hold({}, 25)
 check("flag changes what the elder says", rd(0x06) ~= 0 and box_text() == "C2 C1",
       "text starts " .. box_text() .. ", want C2 C1 (BA)")
+check("choice shows the cursor on the first answer", cell(24, 3) == 0xF0 and cell(25, 3) == 0xC0,
+      string.format("row 24 %02X row 25 %02X", cell(24, 3), cell(25, 3)))
+hold({ A = true }, 2)                -- "Yes please"
+hold({}, 40)
+check("choosing Yes adds an apple", rd(0x328) == 1, "apples " .. rd(0x328))
+check("text shows the variable", box_text() == "C8 C5" and cell(22, 24) == 0xDC,
+      string.format("text starts %s, column 24 %02X, want C8 C5 and DC (1)", box_text(), cell(22, 24)))
 press_a()
 check("one-page text closes on A", rd(0x06) == 0, "in_text " .. rd(0x06))
+
+hold({ A = true }, 2)                -- ask again and pick "No thanks"
+hold({}, 25)
+hold({ down = true }, 2)
+hold({}, 6)
+check("down moves the cursor", cell(24, 3) == 0xC0 and cell(25, 3) == 0xF0,
+      string.format("row 24 %02X row 25 %02X", cell(24, 3), cell(25, 3)))
+hold({ A = true }, 2)
+hold({}, 40)
+check("No takes the other answer", rd(0x328) == 1 and box_text() == "D3 D5",
+      string.format("apples %d, text starts %s, want 1 and D3 D5 (SU)", rd(0x328), box_text()))
+press_a()
 
 -- back out through the door in the south wall
 hold({ down = true }, 100)

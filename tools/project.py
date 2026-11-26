@@ -1,9 +1,9 @@
-"""Project file format for NES Studio (project.json, format 5).
+"""Project file format for NES Studio (project.json, format 6).
 
 A project is one JSON file:
 
   {
-    "format": 5,
+    "format": 6,
     "name": "Demo",
     "mapper": "auto",          cartridge: "auto", "nrom" (32 KB) or "uxrom" (128 KB)
     "palettes": {
@@ -16,6 +16,7 @@ A project is one JSON file:
     },
     "solid":  [BG tile numbers the player can't walk into],
     "flags":  ["flag name", ...],   up to 64 on/off switches scripts can use
+    "variables": ["name", ...],     up to 32 numbers (0-255) scripts can use
     "songs":  [song, ...],          up to 32, described in music.py
     "player": {"tile": first tile of the walk sheet, "palette"},
     "start":  {"scene": scene number, "x", "y"},
@@ -54,7 +55,7 @@ import font
 import music
 import script
 
-FORMAT = 5
+FORMAT = 6
 MAPPERS = ("auto", "nrom", "uxrom")
 MUSIC_KEEP, MUSIC_STOP = -1, -2
 MAP_W, MAP_H = 32, 30
@@ -67,6 +68,7 @@ MAX_SCENES = 100          # each takes ~1 KB: about 20 fit NROM, 90 fit UxROM
 MAX_EXITS = 16
 MAX_TRIGGERS = 16
 MAX_FLAGS = script.MAX_FLAGS
+MAX_VARS = script.MAX_VARS
 SHEET_W = 12              # player sheet width in tiles
 
 BLANK_TILE = ["00000000"] * 8
@@ -128,6 +130,9 @@ def upgrade(p):
         for scene in p["scenes"]:
             scene["music"] = MUSIC_KEEP
         p["format"] = 5
+    if p.get("format") == 5:
+        p["variables"] = []
+        p["format"] = 6
     return p
 
 
@@ -143,8 +148,10 @@ def _player_pos(x, y, where):
 
 def _script(cmds, where, p):
     try:
-        script.validate(cmds, where, len(p["flags"]), len(p["scenes"]),
-                        song_count=len(p["songs"]))
+        script.validate(cmds, where, {
+            "flags": len(p["flags"]), "variables": len(p["variables"]),
+            "variable_names": p["variables"], "scenes": len(p["scenes"]),
+            "songs": len(p["songs"])})
     except script.ScriptError as e:
         raise ProjectError(str(e)) from None
 
@@ -224,6 +231,12 @@ def validate(p):
     for i, name in enumerate(_list(p.get("flags"), "flags", MAX_FLAGS)):
         if not isinstance(name, str) or not name.strip():
             raise ProjectError(f"flags[{i}]: a flag needs a name")
+    names = _list(p.get("variables"), "variables", MAX_VARS)
+    for i, name in enumerate(names):
+        if not isinstance(name, str) or not name.strip() or "{" in name or "}" in name:
+            raise ProjectError(f"variables[{i}]: a variable needs a name without {{ or }}")
+    if len({n.strip().lower() for n in names}) != len(names):
+        raise ProjectError("variables: two variables have the same name")
     if p.get("mapper") not in MAPPERS:
         raise ProjectError(f"mapper: expected one of {', '.join(MAPPERS)}")
     for i, song in enumerate(_list(p.get("songs"), "songs", music.MAX_SONGS)):
@@ -415,12 +428,26 @@ def default_project(name="Demo"):
     house["music"] = 1
     _walls(house, door_top=False, door_bottom=True)
     house["attrs"] = [[1] * ATTR_W for _ in range(ATTR_H)]
+    apples = 0                                 # variable number
     house["actors"] = [{
         "x": 120, "y": 96, "tile": 32, "palette": 2,
         "script": [{
             "type": "if", "flag": met_elder,
-            "then": [{"type": "text", "text": "Back again? The garden is lovely this time "
-                                              "of year."}],
+            "then": [{
+                "type": "choice", "text": "Back again! Want an apple?",
+                "options": [
+                    {"label": "Yes please", "then": [{
+                        "type": "ifVar", "var": apples, "test": ">=", "value": 3,
+                        "then": [{"type": "text", "text": "You have {apples} already! "
+                                                          "Leave some for the birds."}],
+                        "else": [{"type": "changeVar", "var": apples, "amount": 1},
+                                 {"type": "text", "text": "Here you go! You have {apples} "
+                                                          "apples now."}],
+                    }]},
+                    {"label": "No thanks", "then": [
+                        {"type": "text", "text": "Suit yourself."}]},
+                ],
+            }],
             "else": [{"type": "text", "text": "Ah, a visitor! Not many people find their way "
                                               "in here.\n\nThis house is made with NES Studio. "
                                               "Press A to talk to people and walk through gaps "
@@ -446,6 +473,7 @@ def default_project(name="Demo"):
         "tiles": {"bg": bg, "sprite": sprite},
         "solid": [2, 3],                        # brick and water
         "flags": ["met elder", "saw pond"],
+        "variables": ["apples"],
         "mapper": "auto",
         "songs": music.demo_songs(),
         "player": {"tile": 0, "palette": 0},

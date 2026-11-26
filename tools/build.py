@@ -157,12 +157,22 @@ def _arrival(p, where, scene_no, x, y, out):
         out.append(f"{where} puts the player inside another exit in '{dest['name']}'")
 
 
+def _text_warnings(p, text, where, out):
+    bad = font.unknown_chars(text)
+    if bad:
+        out.append(f"{where}: no font tiles for {' '.join(bad)} (shown as spaces)")
+    _, unknown = font.with_variables(text, p["variables"])
+    for name in unknown:
+        out.append(f"{where}: there's no variable called {{{name}}}")
+
+
 def _script_warnings(p, cmds, where, out):
     for c in script.walk(cmds):
         if c["type"] == "text":
-            bad = font.unknown_chars(c["text"])
-            if bad:
-                out.append(f"{where}: no font tiles for {' '.join(bad)} (shown as spaces)")
+            _text_warnings(p, c["text"], where, out)
+        elif c["type"] == "choice":
+            for text in [c["text"]] + [o["label"] for o in c["options"]]:
+                _text_warnings(p, text, where, out)
         elif c["type"] == "scene":
             _arrival(p, f"{where}'s 'go to scene'", c["scene"], c["x"], c["y"], out)
     if script.unreachable(cmds):
@@ -214,10 +224,12 @@ def scene_blobs(p):
         size = (1024 + 1 + 4 * len(s["sprites"]) + 1 + 6 * len(s["actors"])
                 + 1 + 7 * len(s["exits"]) + 1 + 6 * len(s["triggers"]))
         for j, a in enumerate(s["actors"]):
-            out += script.compile_script(a["script"], f"scene{i}_actor{j}", texts)
+            out += script.compile_script(a["script"], f"scene{i}_actor{j}", texts,
+                                         p["variables"])
             size += script.size(a["script"])
         for j, t in enumerate(s["triggers"]):
-            out += script.compile_script(t["script"], f"scene{i}_trigger{j}", texts)
+            out += script.compile_script(t["script"], f"scene{i}_trigger{j}", texts,
+                                         p["variables"])
             size += script.size(t["script"])
         for k, (label, data) in enumerate(texts):
             out += [f"scene{i}_{label}:", _bytes_asm(data)]
@@ -345,11 +357,12 @@ def build_with(p, out_dir, mapper, log):
     blobs, banks = write_data(p, gen_dir, mapper)
     obj = os.path.join(out_dir, "main.o")
     rom = os.path.join(out_dir, "game.nes")
-    run([find_tool("ca65"), "-D", f"MAPPER={MAPPER_NUMBERS[mapper]}",
+    run([find_tool("ca65"), "-g", "-D", f"MAPPER={MAPPER_NUMBERS[mapper]}",
          "--bin-include-dir", gen_dir, "-I", gen_dir,
          os.path.join(ENGINE, "main.s"), "-o", obj], log)
     run([find_tool("ld65"), "-C", os.path.join(ENGINE, f"{mapper}.cfg"),
-         obj, "-o", rom, "-m", os.path.join(out_dir, "game.map")], log)
+         obj, "-o", rom, "-m", os.path.join(out_dir, "game.map"),
+         "-Ln", os.path.join(out_dir, "game.labels")], log)
     size = os.path.getsize(rom)
     if size != ROM_SIZES[mapper]:
         raise BuildError(f"unexpected ROM size {size}")

@@ -115,16 +115,22 @@ palette into the script (or click one to add it at the end), drag the
 
 | Block | What it does |
 | --- | --- |
-| Show text | Opens a text box. Word-wrapped, 3 lines of 28 capitals per page; a blank line starts a new page and **A** turns pages. |
+| Show text | Opens a text box. Word-wrapped, 3 lines of 28 capitals per page; a blank line starts a new page and **A** turns pages. Write `{name}` to show a variable's value. |
 | Set flag / Clear flag | Turns a named on/off flag on or off. Flags start off; pick **+ new flag...** to make one (up to 64). |
 | If flag is set | Runs the blocks under *then* if the flag is on, otherwise the ones under *otherwise*. Can be nested. |
+| Set variable | Sets a variable to a number from 0 to 255. Pick **+ new variable...** to make one (up to 32). |
+| Change variable | Adds to a variable, or takes away with a minus number. It stops at 0 and 255 rather than wrapping round. |
+| If variable | Compares a variable with a number (=, &ne;, <, &ge;, >, &le;) and runs *then* or *otherwise*. |
+| Choice | Asks an optional one-line question with 2 to 4 answers (24 characters each). The player picks with Up/Down and **A**; each answer has its own blocks. |
 | Go to scene | Loads a scene with the player at x, y (**Pick** to click the spot). Ends the script. |
 | Wait | Pauses for a number of frames (60 = 1 second). |
 | Play song / Stop music | Starts a song (left alone if it's already playing) or stops the music. |
 
 The player can't move while a script runs. The demo uses a "met elder" flag
 so the elder and the sign say something different once you've met, and a
-"saw pond" flag so the pond's trigger only speaks once.
+"saw pond" flag so the pond's trigger only speaks once. On later visits the
+elder asks whether you'd like an apple, counts them in an "apples"
+variable, and stops at three.
 
 ## Music
 
@@ -179,7 +185,7 @@ check in FCEUX or on hardware. It also runs in Node, where
 - 64 sprites on screen; the 16x16 player uses 4 and each actor 4, and plain
   sprites share the rest. The NES shows only 8 per scanline.
 - Up to 100 scenes (about 20 fit in NROM, 90 in UxROM), 8 actors, 16 exits
-  and 16 triggers per scene, 64 flags and 32 songs.
+  and 16 triggers per scene, 64 flags, 32 variables and 32 songs.
 
 ## The player
 
