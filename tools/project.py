@@ -1,10 +1,11 @@
-"""Project file format for NES Studio (project.json, format 4).
+"""Project file format for NES Studio (project.json, format 5).
 
 A project is one JSON file:
 
   {
-    "format": 4,
+    "format": 5,
     "name": "Demo",
+    "mapper": "auto",          cartridge: "auto", "nrom" (32 KB) or "uxrom" (128 KB)
     "palettes": {
       "bg":     [[c0, c1, c2, c3], x4],   NES colour numbers 0x00-0x3F;
       "sprite": [[c0, c1, c2, c3], x4]    c0 of bg[0] is the shared backdrop.
@@ -15,11 +16,13 @@ A project is one JSON file:
     },
     "solid":  [BG tile numbers the player can't walk into],
     "flags":  ["flag name", ...],   up to 64 on/off switches scripts can use
+    "songs":  [song, ...],          up to 32, described in music.py
     "player": {"tile": first tile of the walk sheet, "palette"},
     "start":  {"scene": scene number, "x", "y"},
     "scenes": [
       {
         "name":    "Garden",
+        "music":   song number to play here, -1 to keep what's playing, -2 for silence,
         "map":     30 rows x 32 BG tile numbers,
         "attrs":   15 rows x 16 BG palette numbers (one per 16x16 area),
         "sprites": [{"x", "y", "tile", "palette", "flipH", "flipV"}, ...],
@@ -48,16 +51,19 @@ import json
 import re
 
 import font
+import music
 import script
 
-FORMAT = 4
+FORMAT = 5
+MAPPERS = ("auto", "nrom", "uxrom")
+MUSIC_KEEP, MUSIC_STOP = -1, -2
 MAP_W, MAP_H = 32, 30
 ATTR_W, ATTR_H = 16, 15
 MAX_TILES = 256
 MAX_BG_TILES = font.FONT_BASE
 MAX_SPRITES = 60          # OAM slots 0-3 belong to the player
 MAX_ACTORS = 8
-MAX_SCENES = 20           # each scene takes a little over 1 KB of PRG-ROM
+MAX_SCENES = 100          # each takes ~1 KB: about 20 fit NROM, 90 fit UxROM
 MAX_EXITS = 16
 MAX_TRIGGERS = 16
 MAX_FLAGS = script.MAX_FLAGS
@@ -116,6 +122,12 @@ def upgrade(p):
                 a["script"] = [{"type": "text", "text": text}] if text.strip() else []
             scene["triggers"] = []
         p["format"] = 4
+    if p.get("format") == 4:
+        p["mapper"] = "auto"
+        p["songs"] = []
+        for scene in p["scenes"]:
+            scene["music"] = MUSIC_KEEP
+        p["format"] = 5
     return p
 
 
@@ -131,7 +143,8 @@ def _player_pos(x, y, where):
 
 def _script(cmds, where, p):
     try:
-        script.validate(cmds, where, len(p["flags"]), len(p["scenes"]))
+        script.validate(cmds, where, len(p["flags"]), len(p["scenes"]),
+                        song_count=len(p["songs"]))
     except script.ScriptError as e:
         raise ProjectError(str(e)) from None
 
@@ -148,6 +161,7 @@ def _validate_scene(s, i, p):
     w = f"scenes[{i}]"
     if not isinstance(s.get("name"), str):
         raise ProjectError(f"{w}.name: expected text")
+    _int(s.get("music"), MUSIC_STOP, len(p["songs"]) - 1, w + ".music")
     if len(s["map"]) != MAP_H or any(len(r) != MAP_W for r in s["map"]):
         raise ProjectError(f"{w}.map must be {MAP_H} rows of {MAP_W}")
     for y, row in enumerate(s["map"]):
@@ -210,6 +224,13 @@ def validate(p):
     for i, name in enumerate(_list(p.get("flags"), "flags", MAX_FLAGS)):
         if not isinstance(name, str) or not name.strip():
             raise ProjectError(f"flags[{i}]: a flag needs a name")
+    if p.get("mapper") not in MAPPERS:
+        raise ProjectError(f"mapper: expected one of {', '.join(MAPPERS)}")
+    for i, song in enumerate(_list(p.get("songs"), "songs", music.MAX_SONGS)):
+        try:
+            music.validate_song(song, f"songs[{i}]")
+        except music.MusicError as e:
+            raise ProjectError(str(e)) from None
 
     pl = p["player"]
     _int(pl["palette"], 0, 3, "player.palette")
@@ -239,9 +260,10 @@ def load(path):
 def dumps(p):
     """JSON with one line per map row / tile so diffs stay readable."""
     text = json.dumps(p, indent=2)
-    # collapse lists that hold only numbers or short strings onto one line
+    # collapse lists that hold only numbers or short strings (tile rows,
+    # notes) onto one line
     return re.sub(
-        r"\[\s+((?:(?:-?\d+|\"[0-3]{8}\"),\s+)*(?:-?\d+|\"[0-3]{8}\"))\s+\]",
+        r"\[\s+((?:(?:-?\d+|\"[^\"\\\\]{0,8}\"),\s+)*(?:-?\d+|\"[^\"\\\\]{0,8}\"))\s+\]",
         lambda m: "[" + re.sub(r",\s+", ", ", m.group(1)) + "]",
         text,
     ) + "\n"
@@ -309,7 +331,7 @@ SIGN = ["0000000000000000", "0111111111111110", "1222222222222221",
 def _blank_scene(name, fill):
     return {"name": name, "map": [[fill] * MAP_W for _ in range(MAP_H)],
             "attrs": [[0] * ATTR_W for _ in range(ATTR_H)],
-            "sprites": [], "actors": [], "exits": [], "triggers": []}
+            "sprites": [], "actors": [], "exits": [], "triggers": [], "music": MUSIC_KEEP}
 
 
 def _walls(scene, door_top, door_bottom):
@@ -388,7 +410,9 @@ def default_project(name="Demo"):
     }]
     garden["exits"] = [{"x": 14, "y": 2, "w": 4, "h": 2, "to": 1, "toX": 120, "toY": 180}]
 
+    garden["music"] = 0
     house = _blank_scene("House", 6)
+    house["music"] = 1
     _walls(house, door_top=False, door_bottom=True)
     house["attrs"] = [[1] * ATTR_W for _ in range(ATTR_H)]
     house["actors"] = [{
@@ -422,6 +446,8 @@ def default_project(name="Demo"):
         "tiles": {"bg": bg, "sprite": sprite},
         "solid": [2, 3],                        # brick and water
         "flags": ["met elder", "saw pond"],
+        "mapper": "auto",
+        "songs": music.demo_songs(),
         "player": {"tile": 0, "palette": 0},
         "start": {"scene": 0, "x": 120, "y": 112},
         "scenes": [garden, house],

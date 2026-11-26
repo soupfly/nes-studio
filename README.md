@@ -39,9 +39,11 @@ Run the tests:
 python3 -m unittest discover tests
 ```
 
-Play through the demo ROM in FCEUX: walk into the house, read the elder's
-text twice (checking the flag changes it), walk back out, set off the pond's
-trigger once, and bump into the walls and pond (writes
+Play through the demo ROM in FCEUX: check the music's first notes, walk
+into the house (and its song), read the elder's text twice (checking the
+flag changes it), walk back out, set off the pond's trigger once, and bump
+into the walls and pond. Run it on both cartridges with
+`python3 tools/build.py projects/demo --mapper uxrom` (or `nrom`) first (writes
 `boot_test.txt` with PASS/FAIL lines, `boot_test.png` and
 `boot_test_text.png`):
 
@@ -59,8 +61,11 @@ fceux --loadlua tests/boot_test.lua projects/demo/build/game.nes
 | `tools/build.py` | project.json -> CHR, palettes, scene data -> ca65/ld65 -> ROM |
 | `tools/font.py` | Built-in text-box font, word wrapping, text encoding |
 | `tools/script.py` | Script blocks: checking them and compiling to engine bytecode |
+| `tools/music.py` | Songs: checking them and encoding them for the engine's player |
+| `engine/uxrom.cfg` | ld65 memory map for UxROM (128 KB, banked) |
+| `editor/static/music.js` | The music tracker and its browser preview |
 | `editor/static/blocks.js` | The drag-and-drop block editor |
-| `engine/main.s` | The NES runtime (6502 assembly) |
+| `engine/main.s` | The NES runtime (6502 assembly): movement, scenes, scripts, text, music |
 | `engine/nrom.cfg` | ld65 memory map for NROM-256 (32 KB PRG + 8 KB CHR) |
 | `projects/demo/` | Example project |
 
@@ -91,12 +96,45 @@ palette into the script (or click one to add it at the end), drag the
 | Show text | Opens a text box. Word-wrapped, 3 lines of 28 capitals per page; a blank line starts a new page and **A** turns pages. |
 | Set flag / Clear flag | Turns a named on/off flag on or off. Flags start off; pick **+ new flag...** to make one (up to 64). |
 | If flag is set | Runs the blocks under *then* if the flag is on, otherwise the ones under *otherwise*. Can be nested. |
-| Go to scene | Loads a scene with the player at x, y (**Pick** to click the spot). |
+| Go to scene | Loads a scene with the player at x, y (**Pick** to click the spot). Ends the script. |
 | Wait | Pauses for a number of frames (60 = 1 second). |
+| Play song / Stop music | Starts a song (left alone if it's already playing) or stops the music. |
 
 The player can't move while a script runs. The demo uses a "met elder" flag
 so the elder and the sign say something different once you've met, and a
 "saw pond" flag so the pond's trigger only speaks once.
+
+## Music
+
+Press **Music** at the top to open the tracker. A song has four columns, one
+per NES sound channel: two pulse (pick a duty for its tone, and a volume),
+triangle (bass; the NES gives it no volume control) and noise (drums and
+hiss). Click a cell and play notes on your computer keyboard: Z S X D C V G B
+H N J M is one octave from C, Q 2 W 3 E R 5 T 6 Y 7 U the next. **.** stops a
+note, Delete clears a cell, [ and ] change octave. Empty cells keep the last
+note going. **Play** previews the song in the browser with sounds close to
+the NES ones.
+
+Each scene can start a song (or silence, or keep what's playing) from the
+**Music** menu in the scene bar. Music keeps playing through text boxes and
+scripts. Songs are encoded by `tools/music.py` and played by a small player
+in the engine that runs in every vblank.
+
+## Cartridges
+
+The **Cartridge** menu picks the hardware the ROM is built for:
+
+- **NROM**: 32 KB of program and data plus 8 KB of tiles. Simplest; about
+  20 scenes fit.
+- **UxROM** (mapper 2): 128 KB in 16 KB banks, with tiles copied into
+  CHR-RAM at power-on. Each scene (with its scripts and text) goes whole into
+  one of seven switchable banks, so about 90 scenes fit; the engine, songs
+  and shared tables live in the fixed bank.
+- **Auto** (the default) builds for NROM and switches to UxROM when the game
+  stops fitting.
+
+Both work in any emulator and on common flash carts. Because a scene's
+script lives in that scene's bank, a **Go to scene** block ends its script.
 
 ## Hardware limits the editor follows
 
@@ -107,8 +145,8 @@ so the elder and the sign say something different once you've met, and a
 - A background palette covers a 16x16 pixel area.
 - 64 sprites on screen; the 16x16 player uses 4 and each actor 4, and plain
   sprites share the rest. The NES shows only 8 per scanline.
-- Up to 20 scenes, 8 actors and 16 exits per scene (NROM's 32 KB is the
-  real limit; each scene takes about 1 KB).
+- Up to 100 scenes (about 20 fit in NROM, 90 in UxROM), 8 actors, 16 exits
+  and 16 triggers per scene, 64 flags and 32 songs.
 
 ## The player
 
@@ -135,5 +173,5 @@ walls as in most top-down games. **Show solid** marks walls on the scene.
 3. **Done:** several scenes with exits between them; text boxes and actors.
 4. **Done:** event blocks (show text, flags, if, go to scene, wait) on
    actors and triggers.
-5. UxROM mapper for bigger games; music via FamiTone2 or similar.
+5. **Done:** UxROM cartridges for bigger games; songs with a tracker editor.
 6. In-browser emulator preview.

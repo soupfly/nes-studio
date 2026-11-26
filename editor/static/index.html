@@ -9,10 +9,17 @@
 <header>
   <strong>NES Studio</strong>
   <span id="projname"></span>
+  <span class="seg"><button id="viewmap" class="on">Map</button><button id="viewmusic">Music</button></span>
   <button id="save">Save</button>
   <button id="build">Build ROM</button>
   <a id="download" href="/api/rom">Download .nes</a>
   <button id="run">Run in emulator</button>
+  <label title="Auto uses NROM while the game fits in 32 KB, then UxROM">Cartridge
+    <select id="mapper">
+      <option value="auto">Auto</option>
+      <option value="nrom">NROM (32 KB)</option>
+      <option value="uxrom">UxROM (128 KB)</option>
+    </select></label>
   <span id="status"></span>
 </header>
 
@@ -44,12 +51,14 @@
     <canvas id="preview" width="180" height="40"></canvas>
   </section>
 
+  <div id="right">
   <section id="center">
     <div class="row" id="scenebar">
       <label>Scene <select id="scenesel"></select></label>
       <button id="addscene">New scene</button>
       <button id="renscene">Rename</button>
       <button id="delscene" class="danger">Delete</button>
+      <label>Music <select id="scenemusic"></select></label>
       <span id="picking">Choosing an arrival spot <button id="cancelpick">Cancel</button></span>
     </div>
     <div class="row" id="modes">
@@ -66,10 +75,15 @@
     <canvas id="scene" width="512" height="480"></canvas>
     <p class="hint" id="modehint"></p>
     <div id="inspector"></div>
+  </section>
+  <section id="musicview" hidden></section>
+  <section id="logbox">
     <pre id="log"></pre>
   </section>
+  </div>
 </main>
 <script src="blocks.js"></script>
+<script src="music.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

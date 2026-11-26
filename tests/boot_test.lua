@@ -3,7 +3,7 @@
 -- Writes boot_test.txt (PASS/FAIL lines), boot_test.png (the end) and
 -- boot_test_text.png (the elder's text box), then exits.
 -- Zero page: $00 nmi_count, $02 player_x, $03 player_y, $04 facing,
--- $05 scene, $06 text box open, $07 current trigger.
+-- $05 scene, $06 text box open, $07 current trigger, $08 song, $09 music on.
 -- OAM is at $0200; the player is slots 0-3.
 local out = os.getenv("BOOT_TEST_OUT") or "boot_test"
 local results, all_ok = {}, true
@@ -33,15 +33,32 @@ local function box_text()          -- first characters of the text box's first l
 end
 
 emu.speedmode("maximum")
-hold({}, 30)
+-- the garden song's first notes: E-4, C-4, C-3. Wait for the game's own
+-- frame counter, since UxROM boots a few frames later (it copies the tiles).
+for _ = 1, 60 do
+  if rd(0x00) >= 3 then break end
+  emu.frameadvance()
+end
+local apu = sound.get().rp2a03
+local function near(hz, want) return math.abs(hz - want) < 2 end
+check("music plays the right notes",
+      near(apu.square1.frequency, 329.6) and near(apu.square2.frequency, 261.6)
+        and near(apu.triangle.frequency, 130.8),
+      string.format("pulse1 %.1f pulse2 %.1f triangle %.1f Hz, want 329.6 261.6 130.8",
+                    apu.square1.frequency, apu.square2.frequency, apu.triangle.frequency))
+hold({}, 20)
 local n0 = rd(0x00)
 hold({}, 10)
 check("frames run", rd(0x00) ~= n0, string.format("nmi %d -> %d", n0, rd(0x00)))
 check("starts in the garden", rd(0x05) == 0 and rd(0x02) == 120 and rd(0x03) == 112, pos())
+check("garden plays its song", rd(0x08) == 0 and rd(0x09) ~= 0,
+      string.format("song %d on %d", rd(0x08), rd(0x09)))
 
 -- north through the gap in the wall, into the house, up to the elder
 hold({ up = true }, 200)
 check("gap leads into the house", rd(0x05) == 1, pos())
+check("house switches song", rd(0x08) == 1 and rd(0x09) ~= 0,
+      string.format("song %d on %d", rd(0x08), rd(0x09)))
 check("elder blocks the way", rd(0x02) == 120 and rd(0x03) == 104, pos() .. ", want x 120 y 104")
 
 -- talk: the box opens and shows the first page
@@ -73,6 +90,8 @@ check("one-page text closes on A", rd(0x06) == 0, "in_text " .. rd(0x06))
 -- back out through the door in the south wall
 hold({ down = true }, 100)
 check("door leads back to the garden", rd(0x05) == 0 and rd(0x03) >= 40 and rd(0x03) < 60, pos())
+check("music keeps playing after text and scene changes", rd(0x08) == 0 and rd(0x09) ~= 0,
+      string.format("song %d on %d", rd(0x08), rd(0x09)))
 hold({}, 2)
 
 -- collision in the garden

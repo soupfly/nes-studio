@@ -59,3 +59,27 @@ h3 { font-size: 12px; color: #9aa3b2; margin: 10px 0 4px; font-weight: 600; }
 .branch-label { font-size: 11px; color: #ffd27a; margin: 4px 8px 0; text-transform: uppercase; letter-spacing: .05em; }
 .dropzone { border: 1px dashed #4a4f5a; border-radius: 6px; color: #6f7684; font-size: 11px; padding: 5px 8px; }
 button.small { padding: 1px 8px; font-size: 12px; }
+.seg { display: inline-flex; }
+.seg button { border-radius: 0; background: #3a3e47; }
+.seg button:first-child { border-radius: 4px 0 0 4px; }
+.seg button:last-child { border-radius: 0 4px 4px 0; }
+.seg button.on { background: #3d5afe; }
+header label { color: #9aa3b2; }
+#right { flex: 1; min-width: 0; }
+#musicview input[type=number] { width: 52px; background: #121317; color: #e6e6e6; border: 1px solid #3a3e47; border-radius: 4px; padding: 3px; }
+.tracker { border-collapse: collapse; font: 13px/1.5 monospace; margin-top: 6px; }
+.tracker thead th { position: sticky; top: 0; background: #2a2d34; padding: 4px 10px; font: 600 12px system-ui, sans-serif; color: #c8ccd4; }
+.tracker .chset { margin-top: 4px; font-weight: normal; }
+.tracker .chset select { padding: 1px; font-size: 11px; }
+.tracker td { padding: 0 14px; border-left: 1px solid #2f333b; }
+.tracker td.rownum { color: #6f7684; padding: 0 8px; border-left: 0; }
+.tracker tr.beat td { background: #23262c; }
+.tracker td.cell { cursor: pointer; min-width: 70px; text-align: center; }
+.tracker td.empty { color: #4f5562; }
+.tracker td.sel { outline: 2px solid #ffeb3b; outline-offset: -2px; }
+.tracker tr.playing td { background: #33415e; }
+#musicview tbody { display: block; max-height: 60vh; overflow-y: auto; }
+#musicview thead, #musicview tbody tr { display: table; width: 100%; table-layout: fixed; }
+#musicview .tracker { width: 560px; }
+.hint.warn { color: #ffb74d; }
+.chip-playSong, .chip-stopMusic, .block-playSong > .block-head, .block-stopMusic > .block-head { background: #ff9ec4; }

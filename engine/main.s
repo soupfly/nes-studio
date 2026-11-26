@@ -1,5 +1,13 @@
-; NES Studio engine runtime (NROM): top-down scenes, a 16x16 player,
-; actors with text boxes, and exits between scenes.
+; NES Studio engine runtime: top-down scenes, a 16x16 player, actors and
+; triggers running scripts, text boxes, exits between scenes, and music.
+;
+; Built for one of two cartridges, picked with ca65 -D MAPPER=n:
+;   MAPPER = 0  NROM:  32 KB PRG-ROM + 8 KB CHR-ROM, no banking.
+;   MAPPER = 2  UxROM: 128 KB PRG-ROM in 16 KB banks + 8 KB CHR-RAM. Banks 0-6
+;               switch in at $8000 and hold scene data (each scene, with its
+;               scripts and text, sits whole in one bank; bank 0 also holds
+;               the CHR copied to CHR-RAM at power-on). Bank 7 is fixed at
+;               $C000 and holds the code, songs and shared tables.
 ;
 ; The build step (tools/build.py) writes the project's data into the
 ; generated-data folder, which ca65 searches for these:
@@ -8,6 +16,7 @@
 ;   palette.bin    32 bytes: 4 BG palettes + 4 sprite palettes
 ;   solid.bin     256 bytes: 1 for each BG tile the player can't walk into
 ;   font.inc      text-box tile numbers
+;   songs.inc     songs and the note period table (see tools/music.py)
 ;   scenes.inc    start position, player sheet, and per scene:
 ;                 sceneN_nt   1024 bytes: 960 tile numbers + 64 attribute bytes
 ;                 sceneN_spr  count, then OAM entries (y-1, tile, attr, x)
@@ -20,6 +29,10 @@
 ; OAM: slots 0-3 player, then 4 per actor, then the scene's sprites.
 
 .include "font.inc"
+
+.ifndef MAPPER
+MAPPER = 0
+.endif
 
 PPUCTRL   = $2000
 PPUMASK   = $2001
@@ -67,7 +80,12 @@ OP_IF    = 4            ; flag, else pointer (2): go on if set, else jump
 OP_JUMP  = 5            ; pointer (2)
 OP_SCENE = 6            ; scene, x, y: go to a scene
 OP_WAIT  = 7            ; frames: pause
-OP_COUNT = 8
+OP_MUSIC = 8            ; song ($FF = stop): play a song
+OP_COUNT = 9
+
+; scene_music values
+MUSIC_KEEP = $FE        ; leave whatever is playing
+MUSIC_STOP = $FF
 
 ; text box: rows 20-28, text on rows 22, 24, 26, columns 2-29
 BOX_TOP    = 20
@@ -79,9 +97,15 @@ BOX_ATTR_LEN  = 24                  ; attribute rows 5-7 (pixel rows 160-255)
 
 .segment "HEADER"
     .byte "NES", $1A
+.if MAPPER = 2
+    .byte 8             ; 8 x 16 KB PRG-ROM
+    .byte 0             ; CHR-RAM
+    .byte $21           ; mapper 2 (UxROM), vertical mirroring
+.else
     .byte 2             ; 2 x 16 KB PRG-ROM
     .byte 1             ; 1 x 8 KB CHR-ROM
     .byte $01           ; mapper 0 (NROM), vertical mirroring
+.endif
     .byte $00
     .res 8, $00
 
@@ -95,6 +119,16 @@ facing:      .res 1     ; $04
 cur_scene:   .res 1     ; $05
 in_text:     .res 1     ; $06 nonzero while a text box is open
 cur_trigger: .res 1     ; $07 trigger the player stands in (1-based, 0 = none)
+mus_song:    .res 1     ; $08 song playing ($FF = none)
+mus_on:      .res 1     ; $09 nonzero while the music player runs
+; music player state, one entry per channel at 0, 2, 4, 6
+; (pulse 1, pulse 2, triangle, noise); used only by the NMI once mus_on is set
+mus_ptr:     .res 8
+mus_start:   .res 8
+mus_timer:   .res 8
+mus_ctrl:    .res 8
+mus_loop:    .res 1
+mus_note:    .res 1
 pressed:     .res 1     ; buttons that went down this frame
 moving:      .res 1
 anim:        .res 1
@@ -166,6 +200,14 @@ reset:
     bit PPUSTATUS
     bpl @vblank2
 
+    lda #$FF
+    sta mus_song
+    jsr silence_all
+    lda #$0F
+    sta $4015           ; pulse 1, pulse 2, triangle and noise on
+.if MAPPER = 2
+    jsr load_chr_ram
+.endif
     jsr load_palette
     lda #START_X
     sta player_x
@@ -217,6 +259,43 @@ read_joypad:            ; buttons = A B Select Start Up Down Left Right
     rts
 
 ; ---------------------------------------------------------------------------
+; Banks
+
+; A = bank to map at $8000 (UxROM; nothing to do on NROM). Clobbers X.
+set_bank:
+.if MAPPER = 2
+    tax
+    sta bank_table,x    ; write a ROM byte equal to the value (bus conflicts)
+.endif
+    rts
+
+.if MAPPER = 2
+; Copy the 8 KB of tiles from the start of bank 0 into CHR-RAM.
+load_chr_ram:
+    lda #0
+    jsr set_bank
+    bit PPUSTATUS
+    lda #$00
+    sta PPUADDR
+    sta PPUADDR
+    lda #<chr_data
+    sta ptr
+    lda #>chr_data
+    sta ptr+1
+    ldx #32             ; 32 x 256 bytes
+    ldy #0
+@loop:
+    lda (ptr),y
+    sta PPUDATA
+    iny
+    bne @loop
+    inc ptr+1
+    dex
+    bne @loop
+    rts
+.endif
+
+; ---------------------------------------------------------------------------
 ; Scenes
 
 load_palette:
@@ -241,6 +320,9 @@ load_scene:
     sta PPUCTRL         ; NMI off while we own the PPU
     sta PPUMASK         ; rendering off
     sta job_len
+    ldx cur_scene
+    lda scene_bank,x    ; the scene's data, scripts and text live here
+    jsr set_bank
     ldx cur_scene
     lda scene_nt_lo,x
     sta scene_nt
@@ -303,6 +385,13 @@ load_scene:
     sta PPUCTRL
     lda #MASK_VALUE
     sta PPUMASK
+
+    ldx cur_scene       ; the scene's music
+    lda scene_music,x
+    cmp #MUSIC_KEEP
+    beq @keep_music
+    jsr play_song
+@keep_music:
     rts
 
 ; Fill OAM slots 4-63: actors (4 sprites each), then the scene's sprites.
@@ -1131,8 +1220,13 @@ op_scene:
     sta player_y
     ldy #1
     lda (script_ptr),y
-    jsr load_scene
-    lda #4
+    jmp load_scene          ; ends the script: the rest is in the old scene's bank
+
+op_music:
+    ldy #1
+    lda (script_ptr),y
+    jsr play_song
+    lda #2
     jmp script_next
 
 op_wait:
@@ -1161,6 +1255,191 @@ flag_bit:
     and #7
     tax
     pla
+    rts
+
+; ---------------------------------------------------------------------------
+; Music. play_song runs from the main code; music_update runs in the NMI.
+
+; A = song number, or $FF to stop. Leaves a song alone if it's already playing.
+play_song:
+    cmp #MUSIC_STOP
+    beq stop_music
+    cmp #SONG_COUNT
+    bcs stop_music          ; no such song
+    cmp mus_song
+    bne @start
+    ldx mus_on
+    bne @done               ; already playing
+@start:
+    ldx #0
+    stx mus_on              ; the NMI keeps out while we set up
+    sta mus_song
+    tax
+    lda song_lo,x
+    sta ptr
+    lda song_hi,x
+    sta ptr+1
+    ldy #0
+    lda (ptr),y
+    sta mus_loop
+    iny
+    ldx #0
+@channel:
+    lda (ptr),y
+    sta mus_ctrl,x
+    iny
+    lda (ptr),y
+    sta mus_ptr,x
+    sta mus_start,x
+    iny
+    lda (ptr),y
+    sta mus_ptr+1,x
+    sta mus_start+1,x
+    iny
+    lda #1
+    sta mus_timer,x         ; first notes on the next frame
+    inx
+    inx
+    cpx #8
+    bne @channel
+    jsr silence_all
+    lda #1
+    sta mus_on
+@done:
+    rts
+
+stop_music:
+    lda #0
+    sta mus_on
+    lda #$FF
+    sta mus_song
+silence_all:
+    lda #$30                ; constant volume 0
+    sta $4000
+    sta $4004
+    sta $400C
+    lda #$80                ; triangle: linear counter 0
+    sta $4008
+    sta $400B
+    rts
+
+music_update:
+    lda mus_on
+    beq @done
+    ldx #0
+@channel:
+    dec mus_timer,x
+    bne @next
+    jsr mus_event
+    lda mus_on
+    beq @done               ; the song ended
+@next:
+    inx
+    inx
+    cpx #8
+    bne @channel
+@done:
+    rts
+
+; Read the next (note, frames) pair for channel X.
+mus_event:
+    lda (mus_ptr,x)
+    cmp #$FF
+    bne @event
+    lda mus_loop            ; end of the stream
+    beq @stop
+    lda mus_start,x
+    sta mus_ptr,x
+    lda mus_start+1,x
+    sta mus_ptr+1,x
+    jmp mus_event
+@stop:
+    lda #0
+    sta mus_on
+    jmp silence_all
+@event:
+    sta mus_note
+    jsr mus_advance
+    lda (mus_ptr,x)
+    sta mus_timer,x
+    jsr mus_advance
+    ldy mus_note
+    cpy #$FE
+    beq @hold
+    jmp play_note
+@hold:
+    rts
+
+mus_advance:
+    inc mus_ptr,x
+    bne @done
+    inc mus_ptr+1,x
+@done:
+    rts
+
+; Start note Y (0 = silence) on channel X.
+play_note:
+    cpx #2
+    beq @pulse2
+    bcs @not_pulse
+    tya                     ; pulse 1
+    beq @pulse1_off
+    lda mus_ctrl,x
+    sta $4000
+    lda period_lo-1,y
+    sta $4002
+    lda period_hi-1,y
+    sta $4003
+    rts
+@pulse1_off:
+    lda #$30
+    sta $4000
+    rts
+@pulse2:
+    tya
+    beq @pulse2_off
+    lda mus_ctrl,x
+    sta $4004
+    lda period_lo-1,y
+    sta $4006
+    lda period_hi-1,y
+    sta $4007
+    rts
+@pulse2_off:
+    lda #$30
+    sta $4004
+    rts
+@not_pulse:
+    cpx #4
+    bne @noise
+    tya                     ; triangle
+    beq @triangle_off
+    lda #$FF                ; linear counter on, as long as possible
+    sta $4008
+    lda period_lo-1,y
+    sta $400A
+    lda period_hi-1,y
+    sta $400B
+    rts
+@triangle_off:
+    lda #$80
+    sta $4008
+    sta $400B
+    rts
+@noise:
+    tya
+    beq @noise_off
+    and #$0F                ; note picks one of 16 pitches
+    eor #$0F
+    sta $400E
+    lda mus_ctrl,x
+    sta $400C
+    lda #$08
+    sta $400F
+    rts
+@noise_off:
+    lda #$30
+    sta $400C
     rts
 
 ; ---------------------------------------------------------------------------
@@ -1196,6 +1475,7 @@ nmi:
     sta PPUSCROLL
     lda #CTRL_VALUE
     sta PPUCTRL
+    jsr music_update
     inc nmi_count
     pla
     tay
@@ -1215,10 +1495,16 @@ probe_dx:       .byte 8, 8, 18, <-3 ; point just in front of the player
 probe_dy:       .byte 20, 3, 12, 12
 bit_mask:       .byte $01, $02, $04, $08, $10, $20, $40, $80
 op_table:       .word op_end, op_text, op_set, op_clear, op_if, op_jump, op_scene, op_wait
+                .word op_music
+.if MAPPER = 2
+bank_table:     .byte 0, 1, 2, 3, 4, 5, 6, 7
+.endif
 
+.include "songs.inc"
 .include "scenes.inc"
 
 .segment "CHARS"
+chr_data:
     .incbin "chr.bin"
 
 .segment "VECTORS"

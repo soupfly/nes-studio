@@ -6,6 +6,7 @@
 //   flags()            the project's flag names (a live array)
 //   scenes()           the project's scenes
 //   changed(rebuild)   called after every edit; rebuild = layout changed
+//   songs()            the project's songs
 //   pickSpot(cmd)      start choosing a "go to scene" arrival on the map
 //   textNotes(text)    a hint line for text blocks
 
@@ -16,6 +17,8 @@ const BLOCK_TYPES = {
   if: { label: "If flag is set", make: (env) => ({ type: "if", flag: firstFlag(env), then: [], else: [] }) },
   scene: { label: "Go to scene", make: () => ({ type: "scene", scene: 0, x: 120, y: 112 }) },
   wait: { label: "Wait", make: () => ({ type: "wait", frames: 30 }) },
+  playSong: { label: "Play song", make: () => ({ type: "playSong", song: 0 }) },
+  stopMusic: { label: "Stop music", make: () => ({ type: "stopMusic" }) },
 };
 const MAX_FLAGS = 64;
 
@@ -178,8 +181,27 @@ function renderBlock(cmd, list, index, env) {
       pick.onclick = () => env.pickSpot(cmd);
       head.appendChild(pick);
       b.appendChild(head);
+      if (index < list.length - 1)
+        b.appendChild(el("p", "hint warn", "Going to a scene ends the script: the blocks below won't run."));
       break;
     }
+    case "playSong": {
+      const sel = el("select");
+      env.songs().forEach((s, i) => {
+        const o = el("option", "", s.name);
+        o.value = i;
+        sel.appendChild(o);
+      });
+      sel.value = cmd.song;
+      sel.onchange = () => { cmd.song = +sel.value; env.changed(false); };
+      head.appendChild(sel);
+      b.appendChild(head);
+      if (!env.songs().length) b.appendChild(el("p", "hint warn", "There are no songs yet: make one in the Music view."));
+      break;
+    }
+    case "stopMusic":
+      b.appendChild(head);
+      break;
     case "wait":
       head.appendChild(numInput(cmd, "frames", 1, 255, env));
       head.appendChild(el("span", "", "frames (60 = 1 second)"));

@@ -520,7 +520,7 @@ function newScene(name) {
   return {
     name, map: Array.from({ length: MAP_H }, () => Array(MAP_W).fill(0)),
     attrs: Array.from({ length: 15 }, () => Array(16).fill(0)),
-    sprites: [], actors: [], exits: [], triggers: [],
+    sprites: [], actors: [], exits: [], triggers: [], music: -1,
   };
 }
 
@@ -542,6 +542,25 @@ function buildScenes() {
   });
   sel.value = ui.scene;
   $("picking").style.display = ui.picking ? "" : "none";
+  const m = $("scenemusic");
+  m.innerHTML = '<option value="-1">keep what is playing</option><option value="-2">silence</option>' +
+    P.songs.map((s, i) => `<option value="${i}">${esc(s.name)}</option>`).join("");
+  m.value = cur().music;
+}
+
+// Song names show up in the scene bar and in script blocks.
+function refreshSongLists() {
+  buildScenes();
+  buildInspector();
+}
+
+function setView(view) {
+  const music = view === "music";
+  $("center").hidden = music;
+  $("musicview").hidden = !music;
+  $("viewmap").classList.toggle("on", !music);
+  $("viewmusic").classList.toggle("on", music);
+  if (music) buildMusicView(); else { stopPreview(); redraw(); }
 }
 
 function addScene() {
@@ -665,6 +684,7 @@ function scriptEnv() {
   return {
     flags: () => P.flags,
     scenes: () => P.scenes,
+    songs: () => P.songs,
     textNotes,
     changed: (rebuild) => { markDirty(); if (rebuild) buildInspector(); },
     pickSpot: (cmd) => startPicking(cmd.scene, (x, y) => { cmd.x = x; cmd.y = y; }),
@@ -679,6 +699,11 @@ function wire() {
   window.addEventListener("mouseup", endDrag);
   $("scenesel").onchange = (e) => { ui.picking = null; switchScene(+e.target.value); };
   $("addscene").onclick = addScene;
+  $("scenemusic").onchange = (e) => { cur().music = +e.target.value; markDirty(); };
+  $("mapper").onchange = (e) => { P.mapper = e.target.value; markDirty(); };
+  $("viewmap").onclick = () => setView("map");
+  $("viewmusic").onclick = () => setView("music");
+  window.addEventListener("keydown", musicKey);
   $("renscene").onclick = renameScene;
   $("delscene").onclick = deleteScene;
   $("cancelpick").onclick = () => {
@@ -793,6 +818,7 @@ async function init() {
   P = await r.json();
   if (!r.ok) { showLog(P.error, true); setStatus("can't open the project"); return; }
   $("projname").textContent = P.name;
+  $("mapper").value = P.mapper;
   document.title = `${P.name} - NES Studio`;
   $("modehint").textContent = MODE_HINTS[ui.mode];
   if (!P.tiles.bg.length) P.tiles.bg.push(BLANK());

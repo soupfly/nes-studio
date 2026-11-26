@@ -6,8 +6,10 @@ A script is a list of commands (blocks in the editor):
   {"type": "setFlag", "flag": 0}                  turn a flag on
   {"type": "clearFlag", "flag": 0}                turn a flag off
   {"type": "if", "flag": 0, "then": [...], "else": [...]}
-  {"type": "scene", "scene": 1, "x": 120, "y": 112}   go to a scene
+  {"type": "scene", "scene": 1, "x": 120, "y": 112}   go to a scene (ends the script)
   {"type": "wait", "frames": 30}                  pause (60 frames = 1 second)
+  {"type": "playSong", "song": 0}                 play a song (left alone if already playing)
+  {"type": "stopMusic"}                           stop the music
 
 Flags are numbered; the project's "flags" list gives them names.
 The bytecode matches the OP_ constants in engine/main.s.
@@ -15,12 +17,15 @@ The bytecode matches the OP_ constants in engine/main.s.
 
 import font
 
-OP_END, OP_TEXT, OP_SET, OP_CLEAR, OP_IF, OP_JUMP, OP_SCENE, OP_WAIT = range(8)
+OP_END, OP_TEXT, OP_SET, OP_CLEAR, OP_IF, OP_JUMP, OP_SCENE, OP_WAIT, OP_MUSIC = range(9)
+MUSIC_STOP = 0xFF
 MAX_FLAGS = 64
 MAX_DEPTH = 8
 MAX_COMMANDS = 200          # per script, counting nested blocks
 MAX_TEXT = 1000
-TYPES = ("text", "setFlag", "clearFlag", "if", "scene", "wait")
+TYPES = ("text", "setFlag", "clearFlag", "if", "scene", "wait", "playSong", "stopMusic")
+SIZES = {"text": 3, "setFlag": 2, "clearFlag": 2, "scene": 4, "wait": 2,
+         "playSong": 2, "stopMusic": 2}       # bytes of bytecode; "if" is worked out
 
 
 class ScriptError(ValueError):
@@ -32,7 +37,7 @@ def _num(value, lo, hi, where):
         raise ScriptError(f"{where}: expected a whole number {lo}-{hi}, got {value!r}")
 
 
-def validate(cmds, where, flag_count, scene_count, depth=0):
+def validate(cmds, where, flag_count, scene_count, depth=0, song_count=0):
     """Raise ScriptError on the first bad command; return the command count."""
     if not isinstance(cmds, list):
         raise ScriptError(f"{where}: a script is a list of commands")
@@ -53,14 +58,20 @@ def validate(cmds, where, flag_count, scene_count, depth=0):
                 raise ScriptError(f"{w}: the project has no flags yet")
             _num(c.get("flag"), 0, flag_count - 1, w + ".flag")
             if t == "if":
-                n += validate(c.get("then"), w + ".then", flag_count, scene_count, depth + 1)
-                n += validate(c.get("else"), w + ".else", flag_count, scene_count, depth + 1)
+                n += validate(c.get("then"), w + ".then", flag_count, scene_count, depth + 1,
+                              song_count)
+                n += validate(c.get("else"), w + ".else", flag_count, scene_count, depth + 1,
+                              song_count)
         elif t == "scene":
             _num(c.get("scene"), 0, scene_count - 1, w + ".scene")
             _num(c.get("x"), 0, 240, w + ".x")
             _num(c.get("y"), 8, 223, w + ".y")
         elif t == "wait":
             _num(c.get("frames"), 1, 255, w + ".frames")
+        elif t == "playSong":
+            if song_count == 0:
+                raise ScriptError(f"{w}: the project has no songs yet")
+            _num(c.get("song"), 0, song_count - 1, w + ".song")
     if depth == 0 and n > MAX_COMMANDS:
         raise ScriptError(f"{where}: at most {MAX_COMMANDS} commands in a script")
     return n
@@ -73,6 +84,29 @@ def walk(cmds):
         if c["type"] == "if":
             yield from walk(c["then"])
             yield from walk(c["else"])
+
+
+def unreachable(cmds):
+    """True if a "go to scene" has blocks after it in the same list."""
+    for i, c in enumerate(cmds):
+        if c["type"] == "scene" and i < len(cmds) - 1:
+            return True
+        if c["type"] == "if" and (unreachable(c["then"]) or unreachable(c["else"])):
+            return True
+    return False
+
+
+def size(cmds):
+    """Bytes of bytecode, not counting text."""
+    def body(block):
+        n = 0
+        for c in block:
+            if c["type"] == "if":
+                n += 4 + body(c["then"]) + body(c["else"]) + (3 if c["else"] else 0)
+            else:
+                n += SIZES[c["type"]]
+        return n
+    return body(cmds) + 1
 
 
 def compile_script(cmds, name, texts):
@@ -113,6 +147,10 @@ def compile_script(cmds, name, texts):
                 lines.append(f"    .byte {OP_SCENE}, {c['scene']}, {c['x']}, {c['y']}")
             elif t == "wait":
                 lines.append(f"    .byte {OP_WAIT}, {c['frames']}")
+            elif t == "playSong":
+                lines.append(f"    .byte {OP_MUSIC}, {c['song']}")
+            elif t == "stopMusic":
+                lines.append(f"    .byte {OP_MUSIC}, {MUSIC_STOP}")
 
     emit(cmds)
     lines.append(f"    .byte {OP_END}")

@@ -8,6 +8,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import build  # noqa: E402
 import font  # noqa: E402
+import music  # noqa: E402
 import project  # noqa: E402
 import script  # noqa: E402
 
@@ -114,7 +115,10 @@ class EncodeTests(unittest.TestCase):
             with open(path, "w") as f:
                 f.write(project.dumps(v1))
             q = project.load(path)
-        self.assertEqual(q["format"], 4)
+        self.assertEqual(q["format"], 5)
+        self.assertEqual(q["mapper"], "auto")
+        self.assertEqual(q["songs"], [])
+        self.assertEqual(q["scenes"][0]["music"], project.MUSIC_KEEP)
         self.assertEqual(q["flags"], [])
         self.assertEqual(q["scenes"][0]["triggers"], [])
         self.assertEqual(q["solid"], [])
@@ -165,6 +169,65 @@ class EncodeTests(unittest.TestCase):
         with self.assertRaises(script.ScriptError):
             script.validate(cmds, "s", 1, 1)
 
+    def test_song_encoding(self):
+        song = music.blank_song("t", rows=4, speed=100)
+        song["channels"]["pulse1"]["notes"] = ["A-4", "", "", "OFF"]
+        song["channels"]["triangle"]["notes"] = ["", "C-3", "", ""]
+        a4 = music.note_index("A-4")
+        # A-4 for 3 rows = 300 frames: split into 255 + a 45-frame hold
+        self.assertEqual(music.encode_channel(song, "pulse1"),
+                         bytes([a4 + 1, 255, music.HOLD, 45, 0, 100, music.END]))
+        # the triangle sounds an octave below a pulse, so it is sent an octave up
+        c3 = music.note_index("C-3")
+        self.assertEqual(music.encode_channel(song, "triangle"),
+                         bytes([0, 100, c3 + 12 + 1, 255, music.HOLD, 45, music.END]))
+        self.assertEqual(music.pulse_period(a4), 253)        # 440 Hz on NTSC
+
+    def test_rejects_bad_songs(self):
+        for change in (lambda s: s.update(speed=0),
+                       lambda s: s["channels"]["pulse1"]["notes"].__setitem__(0, "H-4"),
+                       lambda s: s["channels"]["pulse1"]["notes"].__setitem__(0, "C-0"),
+                       lambda s: s["channels"]["triangle"]["notes"].__setitem__(0, "C-7"),
+                       lambda s: s["channels"]["noise"]["notes"].pop()):
+            song = music.blank_song("t")
+            change(song)
+            with self.assertRaises(music.MusicError):
+                music.validate_song(song, "song")
+
+    def test_demo_songs_are_valid(self):
+        for i, song in enumerate(music.demo_songs()):
+            music.validate_song(song, f"song{i}")
+
+    def test_bank_packing(self):
+        self.assertEqual(build.pack_banks([5000, 5000, 9000, 9000]), [0, 1, 1, 2])
+        with self.assertRaises(build.BuildError):
+            build.pack_banks([16000] * 8)
+
+    def test_scene_size_estimate(self):
+        p = project.default_project()
+        inc, blobs, banks = build.scenes_inc(p, "uxrom")
+        self.assertIn('.segment "BANK0"', inc)
+        self.assertEqual(banks, [0, 0])
+        self.assertTrue(all(size > 1024 for _, size in blobs))
+
+    def test_warns_about_blocks_after_scene_change(self):
+        p = project.default_project()
+        p["scenes"][0]["triggers"][0]["script"] = [
+            {"type": "scene", "scene": 1, "x": 120, "y": 112}, {"type": "wait", "frames": 5}]
+        self.assertIn("never run", "\n".join(build.warnings(p)))
+
+    def test_music_blocks(self):
+        p = project.default_project()
+        p["scenes"][0]["triggers"][0]["script"] = [
+            {"type": "playSong", "song": 1}, {"type": "stopMusic"}]
+        project.validate(p)
+        lines = script.compile_script(p["scenes"][0]["triggers"][0]["script"], "s", [])
+        self.assertEqual(lines[1:3], [f"    .byte {script.OP_MUSIC}, 1",
+                                      f"    .byte {script.OP_MUSIC}, {script.MUSIC_STOP}"])
+        p["scenes"][0]["triggers"][0]["script"] = [{"type": "playSong", "song": 5}]
+        with self.assertRaises(project.ProjectError):
+            project.validate(p)
+
     def test_rejects_exit_to_missing_scene(self):
         p = project.default_project()
         p["scenes"][0]["exits"][0]["to"] = 5
@@ -186,6 +249,21 @@ class EncodeTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("ca65") and shutil.which("ld65"), "cc65 not installed")
 class RomTests(unittest.TestCase):
+    def test_big_game_switches_to_uxrom(self):
+        p = project.default_project()
+        house = p["scenes"][1]
+        for i in range(40):                     # ~45 KB of scenes: too big for NROM
+            p["scenes"].append(dict(house, name=f"Room {i}", exits=[]))
+        with tempfile.TemporaryDirectory() as d:
+            project.save(p, os.path.join(d, "project.json"))
+            rom, log = build.build(d)
+            with open(rom, "rb") as f:
+                data = f.read()
+        self.assertIn("building for UxROM", "\n".join(log))
+        self.assertEqual(len(data), 16 + 8 * 16384)
+        self.assertEqual(data[6] >> 4, 2)       # mapper 2
+        self.assertEqual(data[5], 0)            # CHR-RAM
+
     def test_builds_nrom_image(self):
         with tempfile.TemporaryDirectory() as d:
             project.save(project.default_project(), os.path.join(d, "project.json"))
