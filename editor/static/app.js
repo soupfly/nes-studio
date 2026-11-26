@@ -148,9 +148,14 @@ function drawScene() {
     for (let y = step; y < c.height; y += step) { ctx.moveTo(0, y + .5); ctx.lineTo(c.width, y + .5); }
     ctx.stroke();
   }
-  for (const spr of s.sprites)
+  s.sprites.forEach((spr, i) => {
     drawTile(ctx, "sprite", spr.tile, spr.palette, spr.x * SCALE, spr.y * SCALE, SCALE,
              { transparent: true, flipH: spr.flipH, flipV: spr.flipV });
+    if (ui.sel && ui.sel.kind === "sprite" && ui.sel.i === i) {
+      ctx.strokeStyle = "#fff";
+      ctx.strokeRect(spr.x * SCALE - .5, spr.y * SCALE - .5, 17, 17);
+    }
+  });
   s.actors.forEach((a, i) => {
     const face = FACES.find((f) => f.name === a.facing) || FACES[0];
     const tile = a.sheet ? a.tile + face.off : a.tile;
@@ -446,13 +451,31 @@ function sceneEdit(e, first) {
       if (s.attrs[ty >> 1][tx >> 1] !== ui.pal.bg) { s.attrs[ty >> 1][tx >> 1] = ui.pal.bg; markDirty(); drawScene(); }
       break;
     case "sprites": {
-      if (!first) return;
+      if (!first) {                    // dragging the selected sprite
+        if (ui.drag && ui.drag.kind === "sprite") {
+          const spr = s.sprites[ui.drag.i];
+          spr.x = clamp(px - ui.drag.dx, 0, lim.sprX);
+          spr.y = clamp(py - ui.drag.dy, 0, lim.sprY);
+          markDirty(); drawScene();
+        }
+        return;
+      }
       const hit = spriteAt(px, py);
-      if (right) { if (hit >= 0) { s.sprites.splice(hit, 1); markDirty(); drawScene(); } return; }
+      if (right) {
+        if (hit >= 0) { s.sprites.splice(hit, 1); ui.sel = null; markDirty(); redraw(); }
+        return;
+      }
+      if (hit >= 0) {
+        ui.sel = { kind: "sprite", i: hit };
+        ui.drag = { kind: "sprite", i: hit, dx: px - s.sprites[hit].x, dy: py - s.sprites[hit].y };
+        redraw();
+        return;
+      }
       if (s.sprites.length >= MAX_SPRITES) return setStatus(`at most ${MAX_SPRITES} sprites`);
       s.sprites.push({ x: clamp(px - 4, 0, lim.sprX), y: clamp(py - 4, 0, lim.sprY),
                        tile: ui.tile.sprite, palette: ui.pal.sprite, flipH: false, flipV: false });
-      markDirty(); drawScene();
+      ui.sel = { kind: "sprite", i: s.sprites.length - 1 };
+      markDirty(); redraw();
       break;
     }
     case "player": {
@@ -536,7 +559,7 @@ function sceneEdit(e, first) {
 const MODE_HINTS = {
   tiles: "Left-drag paints the selected background tile. Right-click picks a tile from the scene.",
   attrs: "Left-drag sets the selected BG palette for each 16x16 area. Right-click picks one.",
-  sprites: "Left-click places the selected sprite tile and palette. Right-click removes a sprite.",
+  sprites: "Left-click empty ground to place the selected sprite tile and palette. Click a sprite to select it (then drag it, or flip it below); right-click removes one.",
   player: "Left-click sets where the game starts, in this scene. The selected sprite tile is the first tile of the player's 16x16 walk sheet (yellow box in the sprite tiles); the small box is the hitbox.",
   actors: "Left-click empty ground to add an actor (16x16, using the selected sprite tile as its top-left). Click an actor to select and drag it, right-click to remove. An actor's script runs when the player faces it and presses A.",
   triggers: "Drag a rectangle to make a trigger. Its script runs each time the middle of the player's feet steps into it. Click to select, right-click to remove.",
@@ -810,6 +833,25 @@ function buildInspector() {
     $("trigdel").onclick = () => { s.triggers.splice(sel.i, 1); ui.sel = null; markDirty(); redraw(); };
     return;
   }
+  if (sel && sel.kind === "sprite" && s.sprites[sel.i]) {
+    const spr = s.sprites[sel.i];
+    box.innerHTML = `
+      <h2>Sprite ${sel.i + 1}</h2>
+      <div class="row">x ${spr.x}, y ${spr.y} &middot; tile ${spr.tile} &middot; palette SP${spr.palette}
+        <button id="sprlook">Use selected tile + palette</button>
+        <button id="sprdel" class="danger">Delete</button></div>
+      <div class="row">
+        <label><input type="checkbox" id="sprfliph"${spr.flipH ? " checked" : ""}> Flip left-right</label>
+        <label><input type="checkbox" id="sprflipv"${spr.flipV ? " checked" : ""}> Flip upside down</label>
+      </div>
+      <p class="hint">The NES flips sprites for free, so one tile can face either way. It can't rotate them:
+        for that, rotate a copy of the tile in the pixel editor.</p>`;
+    $("sprfliph").onchange = (e) => { spr.flipH = e.target.checked; markDirty(); drawScene(); };
+    $("sprflipv").onchange = (e) => { spr.flipV = e.target.checked; markDirty(); drawScene(); };
+    $("sprdel").onclick = () => { s.sprites.splice(sel.i, 1); ui.sel = null; markDirty(); redraw(); };
+    $("sprlook").onclick = () => { spr.tile = ui.tile.sprite; spr.palette = ui.pal.sprite; markDirty(); redraw(); };
+    return;
+  }
   if (sel && sel.kind === "start") {
     box.innerHTML = `
       <h2>Scene start: ${esc(s.name)}</h2>
@@ -919,6 +961,31 @@ function wire() {
   };
   pe.onmousedown = paint;
   pe.onmousemove = (e) => { if (e.buttons) paint(e); };
+
+  // flip, rotate, copy and paste the tile (or the 16x16 block) being edited
+  const blockTool = (change) => {
+    const bank = ui.bank, t = ui.tile[bank], limit = bank === "bg" ? MAX_BG_TILES : 256;
+    if (!TileTools.blockFits(t, ui.big, limit))
+      return setStatus(ui.big ? "a 16x16 block can't start in the last column or run past the bank" : "pick a tile first");
+    change(P.tiles[bank], t);
+    markDirty(); redraw();
+  };
+  const transform = (fn) => blockTool((tiles, t) =>
+    TileTools.writeBlock(tiles, t, fn(TileTools.readBlock(tiles, t, ui.big))));
+  $("tflipx").onclick = () => transform(TileTools.flipAcross);
+  $("tflipy").onclick = () => transform(TileTools.flipDown);
+  $("trot").onclick = () => transform(TileTools.rotate);
+  $("tcopy").onclick = () => {
+    const bank = ui.bank, t = ui.tile[bank];
+    ui.clip = TileTools.readBlock(P.tiles[bank], t, ui.big);
+    setStatus(`copied ${ui.big ? "16x16 block" : "tile"} ${t}: pick where it goes, then Paste`);
+  };
+  $("tpaste").onclick = () => {
+    if (!ui.clip) return setStatus("copy a tile first");
+    if ((ui.clip.length === 16) !== ui.big)
+      return setStatus(ui.clip.length === 16 ? "that was a 16x16 block: tick Edit 16x16 to paste it" : "that was one tile: untick Edit 16x16 to paste it");
+    blockTool((tiles, t) => TileTools.writeBlock(tiles, t, ui.clip));
+  };
 
   $("addtile").onclick = () => {
     const tiles = P.tiles[ui.bank];

@@ -48,6 +48,13 @@
       <label><input type="checkbox" id="big"> Edit 16x16</label>
     </div>
     <canvas id="pixeled" width="192" height="192"></canvas>
+    <div class="row tooltools">
+      <button id="tflipx" class="small" title="Flip left-right">&#8596; Flip</button>
+      <button id="tflipy" class="small" title="Flip upside down">&#8597; Flip</button>
+      <button id="trot" class="small" title="Rotate 90 degrees clockwise">&#8635; Rotate</button>
+      <button id="tcopy" class="small" title="Copy this tile (or 16x16 block)">Copy</button>
+      <button id="tpaste" class="small" title="Paste onto this tile (or 16x16 block)">Paste</button>
+    </div>
     <p class="hint">Left-click paints with the selected colour slot, right-click picks it.</p>
 
     <h2>Player walk preview</h2>
@@ -107,6 +114,7 @@
   <div class="modalwin" id="projectpanel"></div>
 </div>
 <script src="emu.js"></script>
+<script src="tiletools.js"></script>
 <script src="pngimport.js"></script>
 <script src="blocks.js"></script>
 <script src="music.js"></script>

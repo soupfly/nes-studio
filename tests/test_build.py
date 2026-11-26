@@ -412,6 +412,19 @@ class EncodeTests(unittest.TestCase):
 @unittest.skipUnless(shutil.which("ca65") and shutil.which("ld65"), "cc65 not installed")
 class RomTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_tile_tools(self):
+        import subprocess
+        r = subprocess.run(["node", os.path.join(ROOT, "tests", "tiletools_test.js")],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_sprite_flips_reach_the_rom_data(self):
+        scene = project.default_project()["scenes"][0]
+        scene["sprites"] = [{"x": 300, "y": 40, "tile": 12, "palette": 1, "flipH": True, "flipV": True}]
+        data = build.encode_sprites(scene)
+        self.assertEqual(data, bytes([1, 300 & 255, 300 >> 8, 40, 0, 12, 0x01 | 0x40 | 0x80]))
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_png_import_conversion(self):
         import subprocess
         r = subprocess.run(["node", os.path.join(ROOT, "tests", "import_test.js")],
