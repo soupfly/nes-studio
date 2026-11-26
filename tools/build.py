@@ -90,6 +90,25 @@ def encode_sprites(p):
     return bytes(out)
 
 
+def encode_solid(p):
+    table = bytearray(256)
+    for t in p["solid"]:
+        table[t] = 1
+    return bytes(table)
+
+
+def player_blocked(p):
+    """True if the player starts with its feet on a solid tile."""
+    solid = set(p["solid"])
+    pl = p["scene"]["player"]
+    for dx in (3, 12):           # same hitbox as the engine (HIT_L/R/T/B)
+        for dy in (8, 15):
+            x, y = pl["x"] + dx, pl["y"] + dy
+            if p["scene"]["map"][y >> 3][x >> 3] in solid:
+                return True
+    return False
+
+
 def encode_player(p):
     pl = p["scene"]["player"]
     return bytes([pl["x"], pl["y"], pl["tile"], sprite_attr(pl)])
@@ -103,6 +122,7 @@ def write_data(p, gen_dir):
         "nametable.bin": encode_nametable(p),
         "sprites.bin": encode_sprites(p),
         "player.bin": encode_player(p),
+        "solid.bin": encode_solid(p),
     }
     for name, data in files.items():
         with open(os.path.join(gen_dir, name), "wb") as f:
@@ -143,7 +163,9 @@ def build(project_dir, log=None):
     write_data(p, gen_dir)
     log.append(f"wrote engine data for '{p['name']}' "
                f"({len(p['tiles']['bg'])} BG tiles, {len(p['tiles']['sprite'])} sprite tiles, "
-               f"{len(p['scene']['sprites'])} sprites)")
+               f"{len(p['scene']['sprites'])} sprites, {len(p['solid'])} solid tiles)")
+    if player_blocked(p):
+        log.append("warning: the player starts on a solid tile and may be stuck")
 
     obj = os.path.join(out_dir, "main.o")
     rom = os.path.join(out_dir, "game.nes")

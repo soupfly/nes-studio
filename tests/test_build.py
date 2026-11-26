@@ -40,6 +40,44 @@ class EncodeTests(unittest.TestCase):
             project.save(p, path)
             self.assertEqual(project.load(path), p)
 
+    def test_solid_table(self):
+        p = project.default_project()
+        table = build.encode_solid(p)
+        self.assertEqual(len(table), 256)
+        self.assertEqual([i for i, v in enumerate(table) if v], [2, 3])
+
+    def test_player_blocked(self):
+        p = project.default_project()
+        self.assertFalse(build.player_blocked(p))
+        p["scene"]["player"].update(x=0, y=8)          # inside the top-left wall
+        self.assertTrue(build.player_blocked(p))
+
+    def test_player_sheet_in_chr(self):
+        p = project.default_project()
+        chr_data = build.encode_chr(p)
+        base = 4096 + p["scene"]["player"]["tile"] * 16
+        for t in project.player_sheet_tiles(p["scene"]["player"]["tile"]):
+            self.assertNotEqual(chr_data[4096 + t * 16:4096 + t * 16 + 16], bytes(16), t)
+        self.assertEqual(chr_data[base:base + 16], build.encode_tile(p["tiles"]["sprite"][0]))
+
+    def test_rejects_sheet_off_the_grid(self):
+        p = project.default_project()
+        p["scene"]["player"]["tile"] = 5               # 5 + 12 tiles runs past column 15
+        with self.assertRaises(project.ProjectError):
+            project.validate(p)
+
+    def test_upgrades_format_1(self):
+        p = project.default_project()
+        del p["solid"]
+        p["format"] = 1
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "project.json")
+            with open(path, "w") as f:
+                f.write(project.dumps(p))
+            q = project.load(path)
+        self.assertEqual(q["format"], 2)
+        self.assertEqual(q["solid"], [])
+
     def test_rejects_bad_tile(self):
         p = project.default_project()
         p["tiles"]["bg"][0][0] = "0000000x"

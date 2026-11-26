@@ -33,8 +33,15 @@
       <span id="tileinfo"></span>
       <button id="addtile">New tile</button>
     </div>
+    <div class="row">
+      <label id="solidbox"><input type="checkbox" id="solid"> Solid (player can't walk in)</label>
+      <label><input type="checkbox" id="big"> Edit 16x16</label>
+    </div>
     <canvas id="pixeled" width="192" height="192"></canvas>
     <p class="hint">Left-click paints with the selected colour slot, right-click picks it.</p>
+
+    <h2>Player walk preview</h2>
+    <canvas id="preview" width="180" height="40"></canvas>
   </section>
 
   <section id="center">
@@ -44,6 +51,7 @@
       <label><input type="radio" name="mode" value="sprites"> Place sprites</label>
       <label><input type="radio" name="mode" value="player"> Player start</label>
       <label><input type="checkbox" id="grid" checked> Grid</label>
+      <label><input type="checkbox" id="showsolid"> Show solid</label>
     </div>
     <canvas id="scene" width="512" height="480"></canvas>
     <p class="hint" id="modehint"></p>

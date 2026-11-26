@@ -1,9 +1,9 @@
-"""Project file format for NES Studio (project.json, format 1).
+"""Project file format for NES Studio (project.json, format 2).
 
 A project is one JSON file:
 
   {
-    "format": 1,
+    "format": 2,
     "name": "Demo",
     "palettes": {
       "bg":     [[c0, c1, c2, c3], x4],   NES colour numbers 0x00-0x3F;
@@ -13,6 +13,7 @@ A project is one JSON file:
       "bg":     [tile, ...],   up to 256 tiles, each 8 strings of 8 digits 0-3
       "sprite": [tile, ...]
     },
+    "solid": [BG tile numbers the player can't walk into],
     "scene": {
       "name": "Start",
       "map":   30 rows x 32 BG tile numbers,
@@ -21,16 +22,25 @@ A project is one JSON file:
       "player":  {"x", "y", "tile", "palette"}
     }
   }
+
+The player is 16x16. "tile" is the first sprite tile of its sheet: 6 frames,
+each 2x2 tiles, side by side in the 16-wide tile grid:
+
+  down 1, down 2, up 1, up 2, side 1, side 2   (side faces right)
+
+so the sheet covers tiles tile..tile+11 and tile+16..tile+27.
+Format 1 files (no "solid", 8x8 player) are upgraded when loaded.
 """
 
 import json
 import re
 
-FORMAT = 1
+FORMAT = 2
 MAP_W, MAP_H = 32, 30
 ATTR_W, ATTR_H = 16, 15
 MAX_TILES = 256
-MAX_SPRITES = 63          # OAM slot 0 belongs to the player
+MAX_SPRITES = 60          # OAM slots 0-3 belong to the player
+SHEET_W = 12              # player sheet width in tiles
 
 BLANK_TILE = ["00000000"] * 8
 
@@ -52,6 +62,19 @@ def _tile(tile, where):
     return tile
 
 
+def upgrade(p):
+    """Bring an older project up to the current format, in place."""
+    if isinstance(p, dict) and p.get("format") == 1:
+        p["solid"] = []
+        p["format"] = 2
+    return p
+
+
+def player_sheet_tiles(base):
+    """Sprite tile numbers used by a player sheet starting at base."""
+    return [base + row * 16 + i for row in (0, 1) for i in range(SHEET_W)]
+
+
 def validate(p):
     """Check a loaded project and raise ProjectError on the first problem."""
     if not isinstance(p, dict):
@@ -70,6 +93,11 @@ def validate(p):
             raise ProjectError(f"tiles.{bank}: at most {MAX_TILES} tiles")
         for i, t in enumerate(tiles):
             _tile(t, f"tiles.{bank}[{i}]")
+
+    if not isinstance(p.get("solid"), list):
+        raise ProjectError("solid: expected a list of BG tile numbers")
+    for i, t in enumerate(p["solid"]):
+        _int(t, 0, MAX_TILES - 1, f"solid[{i}]")
 
     s = p["scene"]
     if len(s["map"]) != MAP_H or any(len(r) != MAP_W for r in s["map"]):
@@ -90,12 +118,20 @@ def validate(p):
         _int(spr["y"], 0, 239, where + ".y")
         _int(spr["tile"], 0, MAX_TILES - 1, where + ".tile")
         _int(spr["palette"], 0, 3, where + ".palette")
+    base = s["player"]["tile"]
+    if base % 16 > 16 - SHEET_W or base + 16 + SHEET_W > MAX_TILES:
+        raise ProjectError(
+            f"scene.player.tile: a player sheet is {SHEET_W} tiles wide and 2 rows tall, "
+            f"so it must start in columns 0-{16 - SHEET_W} and above the last row")
+    if s["player"]["y"] < 8 or s["player"]["y"] > 223 or s["player"]["x"] > 240:
+        raise ProjectError("scene.player: the 16x16 player must fit on screen "
+                           "(x 0-240, y 8-223)")
     return p
 
 
 def load(path):
     with open(path, encoding="utf-8") as f:
-        return validate(json.load(f))
+        return validate(upgrade(json.load(f)))
 
 
 def dumps(p):
@@ -115,6 +151,45 @@ def save(p, path):
         f.write(dumps(p))
 
 
+# Hero frames, 16x16: 1 = outline, 2 = tunic and cap, 3 = skin.
+_HEAD_FRONT = ["0000011111100000", "0000122222210000", "0001222222221000",
+               "0001222222221000", "0001333333331000", "0001313333131000",
+               "0001333333331000", "0000133333310000"]
+_HEAD_BACK = _HEAD_FRONT[:4] + ["0001222222221000", "0001222222221000",
+                                "0001222222221000", "0000122222210000"]
+_BODY = ["0001122222211000", "0012322222232100", "0013122222213100",
+         "0001122222211000", "0000122222210000"]
+_LEGS_A = ["0000121001210000", "0000131001310000", "0000110001100000"]
+_LEGS_B = ["0000121000121000", "0000131000011000", "0000110000000000"]
+_HEAD_SIDE = ["0000011111100000", "0000122222211000", "0001222222222100",
+              "0001222222222100", "0001223333331000", "0001223333131000",
+              "0001223333333100", "0000123333331000"]
+_BODY_SIDE = ["0000112222210000", "0000122232210000", "0000122231210000",
+              "0000112222110000", "0000012222100000"]
+_SIDE_A = ["0000012112100000", "0000013113100000", "0000011011000000"]
+_SIDE_B = ["0000001221000000", "0000001331000000", "0000001111000000"]
+
+HERO_FRAMES = [
+    _HEAD_FRONT + _BODY + _LEGS_A, _HEAD_FRONT + _BODY + _LEGS_B,
+    _HEAD_BACK + _BODY + _LEGS_A, _HEAD_BACK + _BODY + _LEGS_B,
+    _HEAD_SIDE + _BODY_SIDE + _SIDE_A, _HEAD_SIDE + _BODY_SIDE + _SIDE_B,
+]
+
+
+def place_sheet(tiles, base, frames):
+    """Cut 16x16 frames into tiles and put them in a bank at a sheet's place."""
+    need = base + 16 + 2 * len(frames)
+    while len(tiles) < need:
+        tiles.append(list(BLANK_TILE))
+    for f, rows in enumerate(frames):
+        assert len(rows) == 16 and all(len(r) == 16 for r in rows)
+        t = base + 2 * f
+        for dy in (0, 1):
+            for dx in (0, 1):
+                tiles[t + dy * 16 + dx] = [r[dx * 8:dx * 8 + 8] for r in rows[dy * 8:dy * 8 + 8]]
+    return tiles
+
+
 def default_project(name="Demo"):
     """A small walled garden with a pond, a player and two sprites."""
     bg = [
@@ -132,14 +207,10 @@ def default_project(name="Demo"):
         ["11111111", "11131111", "11323111", "11131111",
          "11121111", "11222111", "11121111", "11111111"],
     ]
-    sprite = [
-        # 0 hero
-        ["00111100", "01222210", "01323210", "01222210",
-         "00111100", "01111110", "01011010", "00100100"],
-        # 1 heart
-        ["00000000", "01100110", "12211221", "12222221",
-         "12222221", "01222210", "00122100", "00011000"],
-    ]
+    sprite = place_sheet([], 0, HERO_FRAMES)   # hero: tiles 0-11 and 16-27
+    sprite[12] = [                              # 12 heart
+        "00000000", "01100110", "12211221", "12222221",
+        "12222221", "01222210", "00122100", "00011000"]
     m = [[1] * MAP_W for _ in range(MAP_H)]
     for y in range(MAP_H):              # walls line up with 16x16 palette areas
         for x in range(MAP_W):
@@ -166,19 +237,20 @@ def default_project(name="Demo"):
                    [0x0F, 0x07, 0x17, 0x27],     # brick
                    [0x0F, 0x11, 0x21, 0x31],     # water
                    [0x0F, 0x00, 0x10, 0x30]],
-            "sprite": [[0x0F, 0x0F, 0x27, 0x36],  # hero
+            "sprite": [[0x0F, 0x0F, 0x12, 0x37],  # hero (blue tunic)
                        [0x0F, 0x0F, 0x16, 0x26],  # heart
                        [0x0F, 0x0F, 0x12, 0x32],
                        [0x0F, 0x0F, 0x00, 0x30]],
         },
         "tiles": {"bg": bg, "sprite": sprite},
+        "solid": [2, 3],                        # brick and water
         "scene": {
             "name": "Start",
             "map": m,
             "attrs": attrs,
             "sprites": [
-                {"x": 64, "y": 96, "tile": 1, "palette": 1, "flipH": False, "flipV": False},
-                {"x": 200, "y": 64, "tile": 1, "palette": 1, "flipH": False, "flipV": False},
+                {"x": 64, "y": 96, "tile": 12, "palette": 1, "flipH": False, "flipV": False},
+                {"x": 200, "y": 64, "tile": 12, "palette": 1, "flipH": False, "flipV": False},
             ],
             "player": {"x": 120, "y": 112, "tile": 0, "palette": 0},
         },

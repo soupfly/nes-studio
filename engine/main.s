@@ -6,7 +6,12 @@
 ;   palette.bin      32 bytes: 4 BG palettes + 4 sprite palettes
 ;   nametable.bin  1024 bytes: 960 tile indices + 64 attribute bytes
 ;   sprites.bin    1 + 4*n bytes: count, then OAM entries (y, tile, attr, x)
-;   player.bin        4 bytes: x, y, tile, attr
+;   player.bin        4 bytes: x, y, first tile of the player sheet, attr
+;   solid.bin       256 bytes: 1 for each BG tile the player can't walk into
+;
+; The player is 16x16 (4 sprites, OAM slots 0-3). Its sheet holds 2 walk
+; frames for each of down, up and side, 2 tiles apart starting at the sheet's
+; first tile (bottom halves 16 tiles further on). Left is side, mirrored.
 
 PPUCTRL   = $2000
 PPUMASK   = $2001
@@ -29,6 +34,17 @@ BTN_LEFT  = %00000010
 BTN_DOWN  = %00000100
 BTN_UP    = %00001000
 
+FACE_DOWN  = 0
+FACE_UP    = 1
+FACE_RIGHT = 2
+FACE_LEFT  = 3
+
+; player hitbox inside the 16x16 sprite: the feet, so heads can overlap walls
+HIT_L = 3
+HIT_R = 12
+HIT_T = 8
+HIT_B = 15
+
 .segment "HEADER"
     .byte "NES", $1A
     .byte 2             ; 2 x 16 KB PRG-ROM
@@ -38,12 +54,22 @@ BTN_UP    = %00001000
     .res 8, $00
 
 .segment "ZEROPAGE"
-nmi_count: .res 1
-buttons:   .res 1
-ptr:       .res 2
-tmp:       .res 1
-player_x:  .res 1
-player_y:  .res 1
+; keep the first five in this order: tests/boot_test.lua reads them
+nmi_count:   .res 1     ; $00
+buttons:     .res 1     ; $01
+player_x:    .res 1     ; $02
+player_y:    .res 1     ; $03
+facing:      .res 1     ; $04
+moving:      .res 1
+anim:        .res 1
+player_tile: .res 1
+player_attr: .res 1
+ptr:         .res 2
+tmp:         .res 1
+test_px:     .res 1     ; candidate player position for collision tests
+test_py:     .res 1
+pt_x:        .res 1     ; pixel being tested by point_solid
+pt_y:        .res 1
 
 .segment "OAM"
 oam: .res 256           ; shadow OAM, copied to the PPU every NMI
@@ -99,9 +125,9 @@ reset:
     lda player_data+1
     sta player_y
     lda player_data+2
-    sta oam+1
+    sta player_tile
     lda player_data+3
-    sta oam+2
+    sta player_attr
     jsr draw_player
 
     lda #0
@@ -161,7 +187,7 @@ load_nametable:         ; 1024 bytes to $2000 (tiles + attributes)
     bne @loop
     rts
 
-load_sprites:           ; scene sprites go in OAM slots 1..63 (slot 0 = player)
+load_sprites:           ; scene sprites go in OAM slots 4..63 (0-3 = player)
     lda sprite_count
     beq @done
     asl a
@@ -170,7 +196,7 @@ load_sprites:           ; scene sprites go in OAM slots 1..63 (slot 0 = player)
     ldx #0
 @loop:
     lda sprite_data,x
-    sta oam+4,x
+    sta oam+16,x
     inx
     cpx tmp
     bne @loop
@@ -191,45 +217,209 @@ read_joypad:            ; buttons = A B Select Start Up Down Left Right
     rts
 
 move_player:
-    lda buttons
+    lda #0
+    sta moving
+
+    lda buttons             ; --- horizontal
     and #BTN_RIGHT
-    beq @not_right
+    beq @check_left
+    lda #FACE_RIGHT
+    sta facing
+    inc moving
     lda player_x
-    cmp #248
-    bcs @not_right
-    inc player_x
-@not_right:
+    cmp #240
+    bcs @vertical
+    clc
+    adc #1
+    jmp @try_x
+@check_left:
     lda buttons
     and #BTN_LEFT
-    beq @not_left
+    beq @vertical
+    lda #FACE_LEFT
+    sta facing
+    inc moving
     lda player_x
-    beq @not_left
-    dec player_x
-@not_left:
+    beq @vertical
+    sec
+    sbc #1
+@try_x:
+    sta test_px
+    lda player_y
+    sta test_py
+    jsr box_solid
+    bcs @vertical
+    lda test_px
+    sta player_x
+
+@vertical:                  ; --- vertical (wins the facing when diagonal)
     lda buttons
     and #BTN_DOWN
-    beq @not_down
+    beq @check_up
+    lda #FACE_DOWN
+    sta facing
+    inc moving
     lda player_y
-    cmp #224
-    bcs @not_down
-    inc player_y
-@not_down:
+    cmp #223
+    bcs @done
+    clc
+    adc #1
+    jmp @try_y
+@check_up:
     lda buttons
     and #BTN_UP
-    beq @not_up
+    beq @done
+    lda #FACE_UP
+    sta facing
+    inc moving
     lda player_y
-    cmp #8
-    bcc @not_up
-    dec player_y
-@not_up:
+    cmp #9
+    bcc @done
+    sec
+    sbc #1
+@try_y:
+    sta test_py
+    lda player_x
+    sta test_px
+    jsr box_solid
+    bcs @done
+    lda test_py
+    sta player_y
+@done:
+    lda moving
+    beq @still
+    inc anim
+    rts
+@still:
+    lda #0
+    sta anim
     rts
 
+; Carry set if the hitbox of a player at (test_px, test_py) touches a solid tile.
+box_solid:
+    lda test_px
+    clc
+    adc #HIT_L
+    sta pt_x
+    lda test_py
+    clc
+    adc #HIT_T
+    sta pt_y
+    jsr point_solid         ; top-left
+    bcs @hit
+    lda test_px
+    clc
+    adc #HIT_R
+    sta pt_x
+    jsr point_solid         ; top-right
+    bcs @hit
+    lda test_py
+    clc
+    adc #HIT_B
+    sta pt_y
+    jsr point_solid         ; bottom-right
+    bcs @hit
+    lda test_px
+    clc
+    adc #HIT_L
+    sta pt_x
+    jsr point_solid         ; bottom-left
+@hit:
+    rts
+
+; Carry set if the BG tile under pixel (pt_x, pt_y) is solid. Clobbers A, Y.
+point_solid:
+    lda #0
+    sta ptr+1
+    lda pt_y
+    and #$F8                ; row * 8
+    asl a
+    rol ptr+1
+    asl a
+    rol ptr+1               ; row * 32
+    sta ptr
+    lda pt_x
+    lsr a
+    lsr a
+    lsr a                   ; column
+    ora ptr                 ; low 5 bits of row*32 are zero
+    clc
+    adc #<nametable_data
+    sta ptr
+    lda ptr+1
+    adc #>nametable_data
+    sta ptr+1
+    ldy #0
+    lda (ptr),y             ; tile number
+    tay
+    lda solid_table,y
+    lsr a                   ; bit 0 -> carry
+    rts
+
+; Write the player's 4 sprites to OAM slots 0-3.
 draw_player:
-    ldx player_y
-    dex                 ; sprites appear one line below their OAM Y
-    stx oam+0
+    ldx facing
+    lda face_offset,x
+    clc
+    adc player_tile
+    sta tmp
+    lda anim                ; walk frame: switch every 8 frames
+    and #$08
+    lsr a
+    lsr a                   ; 0 or 2 tiles on
+    clc
+    adc tmp
+    sta tmp
+
+    lda player_attr
+    cpx #FACE_LEFT
+    bne @no_flip
+    ora #$40                ; mirror horizontally
+@no_flip:
+    sta oam+2
+    sta oam+6
+    sta oam+10
+    sta oam+14
+
+    ldy player_y
+    dey                     ; sprites appear one line below their OAM Y
+    sty oam+0
+    sty oam+4
+    tya
+    clc
+    adc #8
+    sta oam+8
+    sta oam+12
+
     lda player_x
     sta oam+3
+    sta oam+11
+    clc
+    adc #8
+    sta oam+7
+    sta oam+15
+
+    lda tmp
+    cpx #FACE_LEFT
+    beq @mirrored
+    sta oam+1               ; top-left     = t
+    clc
+    adc #1
+    sta oam+5               ; top-right    = t+1
+    adc #15
+    sta oam+9               ; bottom-left  = t+16
+    adc #1
+    sta oam+13              ; bottom-right = t+17
+    rts
+@mirrored:
+    sta oam+5               ; mirrored: left and right halves swap
+    clc
+    adc #1
+    sta oam+1
+    adc #15
+    sta oam+13
+    adc #1
+    sta oam+9
     rts
 
 nmi:
@@ -256,6 +446,8 @@ nametable_data: .incbin "nametable.bin"
 sprite_count:   .incbin "sprites.bin"
 sprite_data     = sprite_count + 1
 player_data:    .incbin "player.bin"
+solid_table:    .incbin "solid.bin"
+face_offset:    .byte 0, 4, 8, 8    ; down, up, right, left (tiles into the sheet)
 
 .segment "CHARS"
     .incbin "chr.bin"

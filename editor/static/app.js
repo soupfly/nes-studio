@@ -11,7 +11,9 @@ const NES_RGB = [
   "#ffffff","#b6e1ff","#ced1ff","#e9c3ff","#ffbcff","#ffbdf4","#ffc6c3","#ffd59a",
   "#e9e681","#cef481","#b6fb9a","#a9fac3","#a9f0f4","#b8b8b8","#000000","#000000",
 ];
-const MAP_W = 32, MAP_H = 30, SCALE = 2, MAX_SPRITES = 63;
+const MAP_W = 32, MAP_H = 30, SCALE = 2, MAX_SPRITES = 60, SHEET_W = 12;
+// player sheet: 2x2-tile frames, 2 tiles apart: down, down, up, up, side, side
+const FACES = [{ name: "down", off: 0 }, { name: "up", off: 4 }, { name: "right", off: 8 }, { name: "left", off: 8, flip: true }];
 const BLANK = () => Array(8).fill("00000000");
 
 let P = null;            // the project
@@ -23,6 +25,7 @@ const ui = {
   color: 1,             // colour slot 0-3 used by the pixel editor
   slot: null,           // {bank, pal, idx} selected for the NES colour picker
   mode: "tiles",
+  big: false,           // pixel editor shows 2x2 tiles
 };
 
 const $ = (id) => document.getElementById(id);
@@ -55,6 +58,18 @@ function drawTile(ctx, bank, n, palIndex, px, py, scale, opts = {}) {
   }
 }
 
+// Draw a 16x16 sprite made of tiles t, t+1, t+16, t+17.
+function drawMeta(ctx, t, palIndex, px, py, scale, flipH) {
+  const order = flipH ? [1, 0, 17, 16] : [0, 1, 16, 17];
+  order.forEach((d, i) => {
+    drawTile(ctx, "sprite", t + d, palIndex, px + (i & 1) * 8 * scale, py + (i >> 1) * 8 * scale,
+             scale, { transparent: true, flipH });
+  });
+}
+
+const sheetOk = (t) => t % 16 <= 16 - SHEET_W && t + 16 + SHEET_W <= 256;
+const solidSet = () => new Set(P.solid);
+
 function drawScene() {
   const c = $("scene"), ctx = c.getContext("2d");
   const s = P.scene;
@@ -62,6 +77,13 @@ function drawScene() {
     for (let x = 0; x < MAP_W; x++)
       drawTile(ctx, "bg", s.map[y][x], s.attrs[y >> 1][x >> 1], x * 8 * SCALE, y * 8 * SCALE, SCALE);
 
+  if ($("showsolid").checked) {
+    const solid = solidSet();
+    ctx.fillStyle = "rgba(255,40,40,.35)";
+    for (let y = 0; y < MAP_H; y++)
+      for (let x = 0; x < MAP_W; x++)
+        if (solid.has(s.map[y][x])) ctx.fillRect(x * 16, y * 16, 16, 16);
+  }
   if (ui.mode === "attrs") {
     ctx.font = "bold 12px monospace";
     ctx.fillStyle = "rgba(255,255,255,.85)";
@@ -82,9 +104,11 @@ function drawScene() {
     drawTile(ctx, "sprite", spr.tile, spr.palette, spr.x * SCALE, spr.y * SCALE, SCALE,
              { transparent: true, flipH: spr.flipH, flipV: spr.flipV });
   const pl = s.player;
-  drawTile(ctx, "sprite", pl.tile, pl.palette, pl.x * SCALE, pl.y * SCALE, SCALE, { transparent: true });
+  drawMeta(ctx, pl.tile, pl.palette, pl.x * SCALE, pl.y * SCALE, SCALE, false);
   ctx.strokeStyle = "#ffeb3b";
-  ctx.strokeRect(pl.x * SCALE - .5, pl.y * SCALE - .5, 16 + 1, 16 + 1);
+  ctx.strokeRect(pl.x * SCALE - .5, pl.y * SCALE - .5, 32 + 1, 32 + 1);
+  ctx.strokeStyle = "rgba(255,235,59,.6)";     // the feet hitbox the engine uses
+  ctx.strokeRect((pl.x + 3) * SCALE + .5, (pl.y + 8) * SCALE + .5, 10 * SCALE - 1, 8 * SCALE - 1);
 }
 
 function drawTileset() {
@@ -94,22 +118,62 @@ function drawTileset() {
   const tiles = P.tiles[ui.bank];
   for (let i = 0; i < tiles.length; i++)
     drawTile(ctx, ui.bank, i, ui.pal[ui.bank], (i % 16) * 16, (i >> 4) * 16, 2);
+  if (ui.bank === "bg") {
+    ctx.fillStyle = "#ff3030";
+    for (const n of P.solid) if (n < tiles.length) ctx.fillRect((n % 16) * 16 + 11, (n >> 4) * 16 + 1, 4, 4);
+  } else if (sheetOk(P.scene.player.tile)) {
+    const b = P.scene.player.tile;
+    ctx.strokeStyle = "#ffeb3b";
+    ctx.strokeRect((b % 16) * 16 + .5, (b >> 4) * 16 + .5, SHEET_W * 16 - 1, 31);
+  }
   const t = ui.tile[ui.bank];
+  const size = ui.big ? 32 : 16;
   ctx.strokeStyle = "#fff";
-  ctx.strokeRect((t % 16) * 16 + .5, (t >> 4) * 16 + .5, 15, 15);
-  $("tileinfo").textContent = `Tile ${t} of ${tiles.length} (${ui.bank === "bg" ? "background" : "sprite"})`;
+  ctx.strokeRect((t % 16) * 16 + .5, (t >> 4) * 16 + .5, size - 1, size - 1);
+  $("tileinfo").textContent = `Tile ${t} of ${tiles.length}`;
+  $("solidbox").style.display = ui.bank === "bg" ? "" : "none";
+  $("solid").checked = P.solid.includes(t);
+}
+
+// Pixel editor cell size and the tile + pixel under editor pixel (x, y).
+const pxSize = () => (ui.big ? 12 : 24);
+function pixelTarget(x, y) {
+  const t = ui.tile[ui.bank] + (y >> 3) * 16 + (x >> 3);
+  return { t, x: x & 7, y: y & 7 };
 }
 
 function drawPixelEditor() {
   const c = $("pixeled"), ctx = c.getContext("2d");
-  drawTile(ctx, ui.bank, ui.tile[ui.bank], ui.pal[ui.bank], 0, 0, 24);
-  ctx.strokeStyle = "rgba(255,255,255,.2)";
+  const n = ui.big ? 16 : 8, sz = pxSize(), t = ui.tile[ui.bank];
+  for (let i = 0; i < (ui.big ? 4 : 1); i++)
+    drawTile(ctx, ui.bank, t + (i >> 1) * 16 + (i & 1), ui.pal[ui.bank], (i & 1) * 96, (i >> 1) * 96, sz);
   ctx.beginPath();
-  for (let i = 1; i < 8; i++) {
-    ctx.moveTo(i * 24 + .5, 0); ctx.lineTo(i * 24 + .5, 192);
-    ctx.moveTo(0, i * 24 + .5); ctx.lineTo(192, i * 24 + .5);
+  for (let i = 1; i < n; i++) {
+    ctx.strokeStyle = "rgba(255,255,255,.2)";
+    ctx.moveTo(i * sz + .5, 0); ctx.lineTo(i * sz + .5, 192);
+    ctx.moveTo(0, i * sz + .5); ctx.lineTo(192, i * sz + .5);
   }
   ctx.stroke();
+  if (ui.big) {
+    ctx.strokeStyle = "rgba(255,255,255,.6)";
+    ctx.beginPath();
+    ctx.moveTo(96.5, 0); ctx.lineTo(96.5, 192); ctx.moveTo(0, 96.5); ctx.lineTo(192, 96.5);
+    ctx.stroke();
+  }
+}
+
+// Player walk preview: the four directions, animated like the engine does.
+let previewTick = 0;
+function drawPreview() {
+  const c = $("preview"), ctx = c.getContext("2d");
+  ctx.fillStyle = rgb(P.palettes.bg[0][0]);
+  ctx.fillRect(0, 0, c.width, c.height);
+  const pl = P.scene.player;
+  if (!sheetOk(pl.tile)) return;
+  const frame = (previewTick >> 3) & 1;
+  FACES.forEach((f, i) => {
+    drawMeta(ctx, pl.tile + f.off + frame * 2, pl.palette, 8 + i * 44, 4, 2, !!f.flip);
+  });
 }
 
 function buildPalettes() {
@@ -172,6 +236,7 @@ function redraw() {
   buildPalettes();
   drawTileset();
   drawPixelEditor();
+  drawPreview();
   drawScene();
 }
 
@@ -190,9 +255,10 @@ function cellAt(canvas, e, size) {
   return [x, y];
 }
 
-function setPixel(x, y, v) {
+function setPixel(px, py, v) {
   const tiles = P.tiles[ui.bank];
-  const t = ui.tile[ui.bank];
+  const { t, x, y } = pixelTarget(px, py);
+  if (t > 255) return;
   while (tiles.length <= t) tiles.push(BLANK());
   const row = tiles[t][y];
   if (+row[x] === v) return;
@@ -238,11 +304,14 @@ function sceneEdit(e, first) {
       markDirty(); drawScene();
       break;
     }
-    case "player":
-      s.player = { x: clamp(px - 4, 0, 248), y: clamp(py - 4, 8, 224),
-                   tile: ui.tile.sprite, palette: ui.pal.sprite };
-      markDirty(); drawScene();
+    case "player": {
+      const tile = sheetOk(ui.tile.sprite) ? ui.tile.sprite : s.player.tile;
+      if (first && tile !== ui.tile.sprite)
+        setStatus(`a player sheet must start in tile columns 0-${16 - SHEET_W}; kept tile ${tile}`);
+      s.player = { x: clamp(px - 8, 0, 240), y: clamp(py - 8, 8, 223), tile, palette: ui.pal.sprite };
+      markDirty(); redraw();
       break;
+    }
   }
 }
 
@@ -250,7 +319,7 @@ const MODE_HINTS = {
   tiles: "Left-drag paints the selected background tile. Right-click picks a tile from the scene.",
   attrs: "Left-drag sets the selected BG palette for each 16x16 area. Right-click picks one.",
   sprites: "Left-click places the selected sprite tile and palette. Right-click removes a sprite.",
-  player: "Left-click sets where the player starts (uses the selected sprite tile and palette).",
+  player: "Left-click sets where the player starts. The selected sprite tile is the first tile of its 16x16 walk sheet (yellow box in the sprite tiles); the small box is the hitbox.",
 };
 
 function wire() {
@@ -261,17 +330,25 @@ function wire() {
 
   const ts = $("tileset");
   ts.onmousedown = (e) => {
-    const [x, y] = cellAt(ts, e, 16);
+    let [x, y] = cellAt(ts, e, 16);
+    if (ui.big) { x = Math.min(x, 14); y = Math.min(y, 14); }   // keep the 2x2 block in the grid
     const n = y * 16 + x;
-    if (n < P.tiles[ui.bank].length) { ui.tile[ui.bank] = n; redraw(); }
+    // in 16x16 mode any block can be picked; drawing in it adds the tiles
+    if (n < P.tiles[ui.bank].length || ui.big) { ui.tile[ui.bank] = n; redraw(); }
   };
 
   const pe = $("pixeled");
   pe.oncontextmenu = (e) => e.preventDefault();
   const paint = (e) => {
-    const [x, y] = cellAt(pe, e, 24);
-    if (x < 0 || y < 0 || x > 7 || y > 7) return;
-    if (e.buttons === 2) { ui.color = +tileRows(ui.bank, ui.tile[ui.bank])[y][x]; buildPalettes(); return; }
+    const n = ui.big ? 16 : 8;
+    const [x, y] = cellAt(pe, e, pxSize());
+    if (x < 0 || y < 0 || x >= n || y >= n) return;
+    if (e.buttons === 2) {
+      const p = pixelTarget(x, y);
+      ui.color = +tileRows(ui.bank, p.t)[p.y][p.x];
+      buildPalettes();
+      return;
+    }
     setPixel(x, y, ui.color);
   };
   pe.onmousedown = paint;
@@ -295,6 +372,16 @@ function wire() {
     };
   });
   $("grid").onchange = drawScene;
+  $("showsolid").onchange = drawScene;
+  $("big").onchange = () => { ui.big = $("big").checked; redraw(); };
+  $("solid").onchange = () => {
+    const t = ui.tile.bg;
+    P.solid = P.solid.filter((n) => n !== t);
+    if ($("solid").checked) P.solid.push(t);
+    P.solid.sort((a, b) => a - b);
+    markDirty(); redraw();
+  };
+  setInterval(() => { previewTick += 2; drawPreview(); }, 1000 / 30);
   $("save").onclick = save;
   $("build").onclick = buildRom;
   $("run").onclick = runRom;
@@ -345,6 +432,7 @@ async function init() {
   $("modehint").textContent = MODE_HINTS[ui.mode];
   if (!P.tiles.bg.length) P.tiles.bg.push(BLANK());
   if (!P.tiles.sprite.length) P.tiles.sprite.push(BLANK());
+  if (!P.solid) P.solid = [];
   ui.tile.bg = Math.min(1, P.tiles.bg.length - 1);
   buildNesPicker();
   wire();
