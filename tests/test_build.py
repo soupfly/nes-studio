@@ -115,7 +115,8 @@ class EncodeTests(unittest.TestCase):
             with open(path, "w") as f:
                 f.write(project.dumps(v1))
             q = project.load(path)
-        self.assertEqual(q["format"], 6)
+        self.assertEqual(q["format"], 7)
+        self.assertEqual(q["scenes"][0]["start"], [])
         self.assertEqual(q["variables"], [])
         self.assertEqual(q["mapper"], "auto")
         self.assertEqual(q["songs"], [])
@@ -283,6 +284,56 @@ class EncodeTests(unittest.TestCase):
         p = project.default_project()
         p["scenes"][0]["triggers"][0]["script"] = [{"type": "text", "text": "You have {gold}"}]
         self.assertIn("no variable called {gold}", "\n".join(build.warnings(p)))
+
+    def test_compiles_movement_blocks(self):
+        cmds = [{"type": "move", "actor": "player", "x": 16, "y": 32},
+                {"type": "move", "actor": "self", "x": 40, "y": 48},
+                {"type": "face", "actor": 1, "dir": "left"},
+                {"type": "hideActor", "actor": 0},
+                {"type": "showActor", "actor": "self"}]
+        script.validate(cmds, "s", {"actors": 2, "self": 1})
+        lines = script.compile_script(cmds, "s", [], owner=1)
+        self.assertEqual(lines[1:6], [
+            f"    .byte {script.OP_MOVE}, {script.PLAYER_ID}, 16, 32",
+            f"    .byte {script.OP_MOVE}, 1, 40, 48",
+            f"    .byte {script.OP_FACE}, 1, {script.DIRECTIONS.index('left')}",
+            f"    .byte {script.OP_SHOW}, 0, 0",
+            f"    .byte {script.OP_SHOW}, 1, 1"])
+        self.assertEqual(script.size(cmds), 4 + 4 + 3 + 3 + 3 + 1)
+
+    def test_rejects_bad_movement_blocks(self):
+        ctx = {"actors": 1, "self": None}
+        for cmds in ([{"type": "move", "actor": "self", "x": 0, "y": 8}],      # no owner
+                     [{"type": "move", "actor": 3, "x": 0, "y": 8}],           # no actor 3
+                     [{"type": "move", "actor": "player", "x": 250, "y": 8}],
+                     [{"type": "face", "actor": 0, "dir": "north"}],
+                     [{"type": "hideActor", "actor": "player"}]):
+            with self.assertRaises(script.ScriptError, msg=cmds):
+                script.validate(cmds, "s", ctx)
+
+    def test_actor_settings_are_checked(self):
+        for change in ({"facing": "north"}, {"movement": "fly"}, {"hidden": "yes"},
+                       {"sheet": True, "tile": 37}):              # sheet needs column <= 4
+            p = project.default_project()
+            p["scenes"][0]["actors"][1].update(change)
+            with self.assertRaises(project.ProjectError, msg=change):
+                project.validate(p)
+
+    def test_actor_records_and_start_script(self):
+        p = project.default_project()
+        p["scenes"][0]["start"] = [{"type": "hideActor", "actor": 1}]
+        inc, _, _ = build.scenes_inc(p, "nrom")
+        # chicken: x 40, y 160, tile 36, palette 3, flags wander (2), facing right (2)
+        self.assertIn("    .byte 40, 160, 36, 3, 2, 2", inc)
+        self.assertIn("scene0_start:", inc)
+        self.assertIn("scene_start_lo: .lobytes scene0_start, scene1_start", inc)
+        self.assertIn(f"    .byte {script.OP_SHOW}, 1, 0", inc)
+
+    def test_upgrade_gives_actors_names(self):
+        p = {"format": 6, "scenes": [{"actors": [{"x": 1}], "exits": []}]}
+        project.upgrade(p)
+        a = p["scenes"][0]["actors"][0]
+        self.assertEqual((a["name"], a["movement"], a["facing"]), ("Actor 1", "still", "down"))
 
     def test_rejects_exit_to_missing_scene(self):
         p = project.default_project()

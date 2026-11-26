@@ -13,6 +13,13 @@ A script is a list of commands (blocks in the editor):
   {"type": "choice", "text": "Buy a key?", "options": [
       {"label": "Yes", "then": [...]}, {"label": "No", "then": [...]}]}
                                                   2-4 answers, picked with the d-pad and A
+  {"type": "move", "actor": "player", "x": 120, "y": 96}   walk there (x first, then y)
+  {"type": "face", "actor": "self", "dir": "left"}           turn: down, up, left or right
+  {"type": "hideActor", "actor": 0} / {"type": "showActor", "actor": 0}
+                                                  "actor" is "player", "self" (the actor
+                                                  whose script it is) or an actor number
+                                                  in the script's scene (not "player"
+                                                  for hide/show)
   {"type": "scene", "scene": 1, "x": 120, "y": 112}   go to a scene (ends the script)
   {"type": "wait", "frames": 30}                  pause (60 frames = 1 second)
   {"type": "playSong", "song": 0}                 play a song (left alone if already playing)
@@ -26,7 +33,9 @@ engine/main.s.
 import font
 
 (OP_END, OP_TEXT, OP_SET, OP_CLEAR, OP_IF, OP_JUMP, OP_SCENE, OP_WAIT, OP_MUSIC,
- OP_SETVAR, OP_ADDVAR, OP_SUBVAR, OP_IFVAR, OP_CHOICE) = range(14)
+ OP_SETVAR, OP_ADDVAR, OP_SUBVAR, OP_IFVAR, OP_CHOICE, OP_MOVE, OP_FACE, OP_SHOW) = range(17)
+PLAYER_ID = 0xFF
+DIRECTIONS = ("down", "up", "right", "left")     # engine FACE_ order
 MUSIC_STOP = 0xFF
 MAX_FLAGS = 64
 MAX_VARS = font.MAX_VARS
@@ -35,9 +44,10 @@ MAX_COMMANDS = 200          # per script, counting nested blocks
 MAX_TEXT = 1000
 TESTS = ("==", "!=", "<", ">=", ">", "<=")   # ifVar tests, in engine order
 TYPES = ("text", "setFlag", "clearFlag", "if", "setVar", "changeVar", "ifVar", "choice",
-         "scene", "wait", "playSong", "stopMusic")
+         "move", "face", "hideActor", "showActor", "scene", "wait", "playSong", "stopMusic")
 SIZES = {"text": 3, "setFlag": 2, "clearFlag": 2, "scene": 4, "wait": 2,
-         "playSong": 2, "stopMusic": 2, "setVar": 3, "changeVar": 3}   # bytes of bytecode
+         "playSong": 2, "stopMusic": 2, "setVar": 3, "changeVar": 3,
+         "move": 4, "face": 3, "hideActor": 3, "showActor": 3}   # bytes of bytecode
 NESTED = ("if", "ifVar", "choice")
 
 
@@ -67,11 +77,24 @@ def _text(value, where, width, ctx):
                           f"(a {{variable}} counts as {font.NUMBER_WIDTH})")
 
 
+def _actor(value, where, ctx, player_ok=True):
+    if value == "player" and player_ok:
+        return
+    if value == "self":
+        if ctx.get("self") is None:
+            raise ScriptError(f"{where}: 'this actor' only works in an actor's own script")
+        return
+    if not isinstance(value, int) or isinstance(value, bool) or \
+            not 0 <= value < ctx.get("actors", 0):
+        raise ScriptError(f"{where}: no such actor in this scene ({value!r})")
+
+
 def validate(cmds, where, ctx, depth=0):
     """Raise ScriptError on the first bad command; return the command count.
     ctx gives how many flags, variables, scenes and songs the project has
-    ({"flags": n, "variables": n, "scenes": n, "songs": n}), and optionally
-    the variable names ("variable_names")."""
+    ({"flags": n, "variables": n, "scenes": n, "songs": n}), the variable
+    names ("variable_names"), how many actors the script's scene has
+    ("actors") and which actor owns the script ("self", or None)."""
     if not isinstance(cmds, list):
         raise ScriptError(f"{where}: a script is a list of commands")
     if depth > MAX_DEPTH:
@@ -110,6 +133,16 @@ def validate(cmds, where, ctx, depth=0):
                     raise ScriptError(f"{w}.options[{j}]: expected an answer")
                 _text(o.get("label"), f"{w}.options[{j}].label", font.OPTION_CHARS, ctx)
                 n += validate(o.get("then"), f"{w}.options[{j}].then", ctx, depth + 1)
+        elif t == "move":
+            _actor(c.get("actor"), w + ".actor", ctx)
+            _num(c.get("x"), 0, 240, w + ".x")
+            _num(c.get("y"), 8, 223, w + ".y")
+        elif t == "face":
+            _actor(c.get("actor"), w + ".actor", ctx)
+            if c.get("dir") not in DIRECTIONS:
+                raise ScriptError(f"{w}.dir: expected one of {', '.join(DIRECTIONS)}")
+        elif t in ("hideActor", "showActor"):
+            _actor(c.get("actor"), w + ".actor", ctx, player_ok=False)
         elif t == "scene":
             _num(c.get("scene"), 0, ctx.get("scenes", 0) - 1, w + ".scene")
             _num(c.get("x"), 0, 240, w + ".x")
@@ -170,15 +203,21 @@ def _bytes(data):
             for i in range(0, len(data), 16)]
 
 
-def compile_script(cmds, name, texts, variables=()):
+def compile_script(cmds, name, texts, variables=(), owner=None):
     """Script -> ca65 source lines starting at label `name`.
 
     Text boxes are appended to `texts` as (label, bytes) to be emitted
     elsewhere, so identical scripts don't need to sit next to their text.
-    `variables` are the project's variable names, for {name} in text.
+    `variables` are the project's variable names, for {name} in text, and
+    `owner` is the number of the actor whose script it is (for "self").
     """
     lines = [f"{name}:"]
     counter = [0]
+
+    def who(actor):
+        if actor == "player":
+            return PLAYER_ID
+        return owner if actor == "self" else actor
 
     def emit(block):
         for c in block:
@@ -232,6 +271,14 @@ def compile_script(cmds, name, texts, variables=()):
                         lines.append(f"    .byte {OP_JUMP}")
                         lines.append(f"    .word {end_label}")
                 lines.append(f"{end_label}:")
+            elif t == "move":
+                lines.append(f"    .byte {OP_MOVE}, {who(c['actor'])}, {c['x']}, {c['y']}")
+            elif t == "face":
+                lines.append(f"    .byte {OP_FACE}, {who(c['actor'])}, "
+                             f"{DIRECTIONS.index(c['dir'])}")
+            elif t in ("hideActor", "showActor"):
+                lines.append(f"    .byte {OP_SHOW}, {who(c['actor'])}, "
+                             f"{1 if t == 'showActor' else 0}")
             elif t == "scene":
                 lines.append(f"    .byte {OP_SCENE}, {c['scene']}, {c['x']}, {c['y']}")
             elif t == "wait":

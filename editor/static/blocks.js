@@ -8,6 +8,9 @@
 //   scenes()           the project's scenes
 //   changed(rebuild)   called after every edit; rebuild = layout changed
 //   songs()            the project's songs
+//   actors()           the actors in the script's scene
+//   owner()            the number of the actor whose script it is, or null
+//   pickHere(cmd)      start choosing a spot in this scene for a Move block
 //   pickSpot(cmd)      start choosing a "go to scene" arrival on the map
 //   textNotes(text)    a hint line for text blocks
 
@@ -25,6 +28,10 @@ const BLOCK_TYPES = {
   },
   scene: { label: "Go to scene", make: () => ({ type: "scene", scene: 0, x: 120, y: 112 }) },
   wait: { label: "Wait", make: () => ({ type: "wait", frames: 30 }) },
+  move: { label: "Move", make: (env) => ({ type: "move", actor: defaultActor(env), x: 120, y: 112 }) },
+  face: { label: "Turn", make: (env) => ({ type: "face", actor: defaultActor(env), dir: "down" }) },
+  hideActor: { label: "Hide actor", make: (env) => ({ type: "hideActor", actor: defaultActor(env, false) }) },
+  showActor: { label: "Show actor", make: (env) => ({ type: "showActor", actor: defaultActor(env, false) }) },
   playSong: { label: "Play song", make: () => ({ type: "playSong", song: 0 }) },
   stopMusic: { label: "Stop music", make: () => ({ type: "stopMusic" }) },
 };
@@ -45,6 +52,34 @@ function firstVar(env) {
   const vars = env.variables();
   if (!vars.length) vars.push("count");
   return 0;
+}
+
+// Who a new movement block starts with: this actor, else the first actor or the player.
+function defaultActor(env, playerOk = true) {
+  if (env.owner() !== null) return "self";
+  if (!playerOk || env.actors().length) return env.actors().length ? 0 : "self";
+  return "player";
+}
+
+// Pick the player, "this actor" or one of the scene's actors.
+function actorSelect(cmd, env, playerOk = true) {
+  const sel = el("select");
+  const add = (value, label) => {
+    const o = el("option", "", label);
+    o.value = String(value);
+    sel.appendChild(o);
+  };
+  if (playerOk) add("player", "Player");
+  if (env.owner() !== null) add("self", "This actor");
+  env.actors().forEach((a, i) => add(i, `${i + 1}. ${a.name || "Actor " + (i + 1)}`));
+  sel.value = String(cmd.actor);
+  if (sel.selectedIndex < 0) sel.appendChild(el("option", "", "(choose)"));
+  sel.onchange = () => {
+    const v = sel.value;
+    cmd.actor = v === "player" || v === "self" ? v : +v;
+    env.changed(false);
+  };
+  return sel;
 }
 
 // The block lists inside a block (same as branches() in tools/script.py).
@@ -220,6 +255,40 @@ function renderBlock(cmd, list, index, env) {
       b.appendChild(note);
       break;
     }
+    case "move": {
+      head.appendChild(actorSelect(cmd, env));
+      head.appendChild(el("span", "", "to x"));
+      head.appendChild(numInput(cmd, "x", 0, 240, env));
+      head.appendChild(el("span", "", "y"));
+      head.appendChild(numInput(cmd, "y", 8, 223, env));
+      const pick = el("button", "small", "Pick");
+      pick.title = "Click the spot on this scene's map";
+      pick.onclick = () => env.pickHere(cmd);
+      head.appendChild(pick);
+      b.appendChild(head);
+      b.appendChild(el("p", "hint", "Walks across, then up or down, and the script waits for it to arrive. Walls don't stop a scripted walk."));
+      break;
+    }
+    case "face": {
+      head.appendChild(actorSelect(cmd, env));
+      const dir = el("select");
+      for (const d of ["down", "up", "left", "right"]) {
+        const o = el("option", "", d);
+        o.value = d;
+        dir.appendChild(o);
+      }
+      dir.value = cmd.dir;
+      dir.onchange = () => { cmd.dir = dir.value; env.changed(false); };
+      head.appendChild(el("span", "", "to face"));
+      head.appendChild(dir);
+      b.appendChild(head);
+      break;
+    }
+    case "hideActor":
+    case "showActor":
+      head.appendChild(actorSelect(cmd, env, false));
+      b.appendChild(head);
+      break;
     case "setVar":
       head.appendChild(varSelect(cmd, env));
       head.appendChild(el("span", "", "to"));

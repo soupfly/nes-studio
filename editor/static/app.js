@@ -13,7 +13,8 @@ const NES_RGB = [
   "#e9e681","#cef481","#b6fb9a","#a9fac3","#a9f0f4","#b8b8b8","#000000","#000000",
 ];
 const MAP_W = 32, MAP_H = 30, SCALE = 2, MAX_SPRITES = 60, SHEET_W = 12;
-const MAX_BG_TILES = 192;   // BG tiles 192-255 hold the text-box font
+const MAX_BG_TILES = 192;
+const WANDER_RANGE = 32;     // wanderers stay this close to where they start   // BG tiles 192-255 hold the text-box font
 const MAX_ACTORS = 8, MAX_EXITS = 16, MAX_TRIGGERS = 16, MAX_SCENES = 20, MAX_TEXT = 1000;
 const FONT_CHARS = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,!?'-:()\"/><+=";
 // player sheet: 2x2-tile frames, 2 tiles apart: down, down, up, up, side, side
@@ -114,10 +115,21 @@ function drawScene() {
     drawTile(ctx, "sprite", spr.tile, spr.palette, spr.x * SCALE, spr.y * SCALE, SCALE,
              { transparent: true, flipH: spr.flipH, flipV: spr.flipV });
   s.actors.forEach((a, i) => {
-    drawMeta(ctx, a.tile, a.palette, a.x * SCALE, a.y * SCALE, SCALE, false);
+    const face = FACES.find((f) => f.name === a.facing) || FACES[0];
+    const tile = a.sheet ? a.tile + face.off : a.tile;
+    ctx.globalAlpha = a.hidden ? 0.4 : 1;
+    drawMeta(ctx, tile, a.palette, a.x * SCALE, a.y * SCALE, SCALE, a.facing === "left");
+    ctx.globalAlpha = 1;
     const sel = ui.sel && ui.sel.kind === "actor" && ui.sel.i === i;
     ctx.strokeStyle = sel ? "#fff" : "rgba(120,255,160,.8)";
     ctx.strokeRect(a.x * SCALE - .5, a.y * SCALE - .5, 33, 33);
+    if (a.movement === "wander" && sel) {       // where it can wander
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = "rgba(120,255,160,.7)";
+      ctx.strokeRect((a.x - WANDER_RANGE) * SCALE + .5, (a.y - WANDER_RANGE) * SCALE + .5,
+                     (WANDER_RANGE * 2 + 16) * SCALE, (WANDER_RANGE * 2 + 16) * SCALE);
+      ctx.setLineDash([]);
+    }
   });
 
   // exits, and where exits from any scene arrive in this one
@@ -426,7 +438,7 @@ function sceneEdit(e, first) {
       }
       const hit = actorAt(px, py);
       if (right) {
-        if (hit >= 0) { s.actors.splice(hit, 1); ui.sel = null; markDirty(); redraw(); }
+        if (hit >= 0) { deleteActor(hit); }
         return;
       }
       if (hit >= 0) {
@@ -439,9 +451,9 @@ function sceneEdit(e, first) {
       if (s.sprites.length + 4 * (s.actors.length + 1) > MAX_SPRITES)
         return setStatus("no sprite slots left for another actor");
       if (ui.tile.sprite % 16 === 15) return setStatus("an actor's tile can't be in the last column");
-      s.actors.push({ x: clamp(px - 8, 0, 240), y: clamp(py - 8, 8, 223),
-                      tile: ui.tile.sprite, palette: ui.pal.sprite,
-                      script: [{ type: "text", text: "" }] });
+      s.actors.push({ name: `Actor ${s.actors.length + 1}`, x: clamp(px - 8, 0, 240), y: clamp(py - 8, 8, 223),
+                      tile: ui.tile.sprite, palette: ui.pal.sprite, sheet: false, facing: "down",
+                      movement: "still", hidden: false, script: [{ type: "text", text: "" }] });
       ui.sel = { kind: "actor", i: s.actors.length - 1 };
       markDirty(); redraw();
       const ta = document.querySelector("#inspector textarea");
@@ -520,7 +532,7 @@ function newScene(name) {
   return {
     name, map: Array.from({ length: MAP_H }, () => Array(MAP_W).fill(0)),
     attrs: Array.from({ length: 15 }, () => Array(16).fill(0)),
-    sprites: [], actors: [], exits: [], triggers: [], music: -1,
+    sprites: [], actors: [], exits: [], triggers: [], music: -1, start: [],
   };
 }
 
@@ -602,6 +614,7 @@ function deleteScene() {
     s.exits = s.exits.filter((e) => e.to !== gone);
     for (const e of s.exits) if (e.to > gone) e.to--;
     for (const holder of [...s.actors, ...s.triggers]) holder.script = dropSceneRefs(holder.script, gone);
+    s.start = dropSceneRefs(s.start, gone);
   }
   if (P.start.scene === gone) P.start = { scene: 0, x: 120, y: 112 };
   else if (P.start.scene > gone) P.start.scene--;
@@ -632,18 +645,44 @@ function buildInspector() {
   const sel = ui.sel;
   if (sel && sel.kind === "actor" && s.actors[sel.i]) {
     const a = s.actors[sel.i];
+    const opt = (v, label, cur) => `<option value="${v}"${v === cur ? " selected" : ""}>${label}</option>`;
     box.innerHTML = `
       <h2>Actor ${sel.i + 1}</h2>
-      <div class="row">x ${a.x}, y ${a.y} &middot; tile ${a.tile} &middot; palette SP${a.palette}
+      <div class="row"><label>Name <input id="actorname" value="${esc(a.name)}" size="16"></label>
+        x ${a.x}, y ${a.y} &middot; tile ${a.tile} &middot; palette SP${a.palette}
         <button id="actorlook">Use selected tile + palette</button>
         <button id="actordel" class="danger">Delete</button></div>
+      <div class="row">
+        <label title="A 12-tile walk sheet laid out like the player's"><input type="checkbox" id="actorsheet"${a.sheet ? " checked" : ""}> Walk sheet</label>
+        <label>Faces <select id="actorface">${["down", "up", "left", "right"].map((d) => opt(d, d, a.facing)).join("")}</select></label>
+        <label>Movement <select id="actormove">${opt("still", "stands still", a.movement)}${opt("wander", "wanders nearby", a.movement)}</select></label>
+        <label><input type="checkbox" id="actorhidden"${a.hidden ? " checked" : ""}> Starts hidden</label>
+      </div>
+      <p class="hint">${a.sheet ? "Walks and turns using a sheet like the player's, and turns to face the player when talked to."
+                                : "One 16x16 picture, mirrored when it faces left."}
+        ${a.movement === "wander" ? ` Wanders up to ${WANDER_RANGE} pixels from where it starts, stopping at walls, the player and other actors.` : ""}</p>
       <h3>Script: runs when the player talks to them</h3>
       <div id="script"></div>`;
-    renderScript($("script"), a.script, scriptEnv());
-    $("actordel").onclick = () => { s.actors.splice(sel.i, 1); ui.sel = null; markDirty(); redraw(); };
+    renderScript($("script"), a.script, scriptEnv(sel.i));
+    $("actorname").oninput = (e) => { a.name = e.target.value; markDirty(); };
+    $("actorname").onchange = () => buildInspector();
+    $("actorsheet").onchange = (e) => {
+      if (e.target.checked && !sheetOk(a.tile)) {
+        e.target.checked = false;
+        return setStatus(`a walk sheet must start in tile columns 0-${16 - SHEET_W} (tile ${a.tile} doesn't)`);
+      }
+      a.sheet = e.target.checked; markDirty(); redraw();
+    };
+    $("actorface").onchange = (e) => { a.facing = e.target.value; markDirty(); drawScene(); };
+    $("actormove").onchange = (e) => { a.movement = e.target.value; markDirty(); redraw(); };
+    $("actorhidden").onchange = (e) => { a.hidden = e.target.checked; markDirty(); drawScene(); };
+    $("actordel").onclick = () => deleteActor(sel.i);
     $("actorlook").onclick = () => {
-      if (ui.tile.sprite % 16 === 15) return setStatus("an actor's tile can't be in the last column");
-      a.tile = ui.tile.sprite; a.palette = ui.pal.sprite; markDirty(); redraw();
+      const t = ui.tile.sprite;
+      if (a.sheet ? !sheetOk(t) : t % 16 === 15)
+        return setStatus(a.sheet ? `a walk sheet must start in tile columns 0-${16 - SHEET_W}`
+                                 : "an actor's tile can't be in the last column");
+      a.tile = t; a.palette = ui.pal.sprite; markDirty(); redraw();
     };
     return;
   }
@@ -674,7 +713,37 @@ function buildInspector() {
     $("trigdel").onclick = () => { s.triggers.splice(sel.i, 1); ui.sel = null; markDirty(); redraw(); };
     return;
   }
+  if (sel && sel.kind === "start") {
+    box.innerHTML = `
+      <h2>Scene start: ${esc(s.name)}</h2>
+      <p class="hint">Runs every time this scene loads, before the player can move: a good place to
+        hide actors you've already dealt with (If flag is set, then Hide actor).</p>
+      <div id="script"></div>`;
+    renderScript($("script"), s.start, scriptEnv());
+    return;
+  }
   box.innerHTML = "";
+}
+
+// Delete actor i of this scene, and the blocks in this scene that name it.
+function deleteActor(i) {
+  const s = cur();
+  s.actors.splice(i, 1);
+  for (const holder of [...s.actors, ...s.triggers]) holder.script = dropActorRefs(holder.script, i);
+  s.start = dropActorRefs(s.start, i);
+  ui.sel = null;
+  markDirty();
+  redraw();
+}
+
+function dropActorRefs(cmds, gone) {
+  const named = (c) => ["move", "face", "hideActor", "showActor"].includes(c.type) && typeof c.actor === "number";
+  return cmds.filter((c) => !(named(c) && c.actor === gone)).map((c) => {
+    if (named(c) && c.actor > gone) c.actor--;
+    if (c.type === "if" || c.type === "ifVar") { c.then = dropActorRefs(c.then, gone); c.else = dropActorRefs(c.else, gone); }
+    if (c.type === "choice") c.options.forEach((o) => { o.then = dropActorRefs(o.then, gone); });
+    return c;
+  });
 }
 
 // Switch to a scene and let the next click set an arrival spot.
@@ -686,8 +755,12 @@ function startPicking(sceneNo, set) {
   setStatus(`click in "${P.scenes[sceneNo].name}" where the player should arrive`);
 }
 
-function scriptEnv() {
+// owner: the number of the actor whose script it is, if any
+function scriptEnv(owner = null) {
   return {
+    owner: () => owner,
+    actors: () => cur().actors,
+    pickHere: (cmd) => startPicking(ui.scene, (x, y) => { cmd.x = x; cmd.y = y; }),
     flags: () => P.flags,
     variables: () => P.variables,
     scenes: () => P.scenes,
@@ -706,6 +779,7 @@ function wire() {
   window.addEventListener("mouseup", endDrag);
   $("scenesel").onchange = (e) => { ui.picking = null; switchScene(+e.target.value); };
   $("addscene").onclick = addScene;
+  $("startscript").onclick = () => { ui.sel = { kind: "start" }; redraw(); $("inspector").scrollIntoView({ block: "nearest" }); };
   $("scenemusic").onchange = (e) => { cur().music = +e.target.value; markDirty(); };
   $("mapper").onchange = (e) => { P.mapper = e.target.value; markDirty(); };
   $("viewmap").onclick = () => setView("map");

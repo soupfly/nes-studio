@@ -88,8 +88,10 @@ check("flag changes what the elder says", rd(0x06) ~= 0 and box_text() == "C2 C1
       "text starts " .. box_text() .. ", want C2 C1 (BA)")
 check("choice shows the cursor on the first answer", cell(24, 3) == 0xF0 and cell(25, 3) == 0xC0,
       string.format("row 24 %02X row 25 %02X", cell(24, 3), cell(25, 3)))
-hold({ A = true }, 2)                -- "Yes please"
-hold({}, 40)
+hold({ A = true }, 2)                -- "Yes please": the elder walks off for one
+hold({}, 22)
+check("elder walks off to fetch it", rd(0x350) < 96, "elder y " .. rd(0x350))
+hold({}, 80)
 check("choosing Yes adds an apple", rd(0x328) == 1, "apples " .. rd(0x328))
 check("text shows the variable", box_text() == "C8 C5" and cell(22, 24) == 0xDC,
       string.format("text starts %s, column 24 %02X, want C8 C5 and DC (1)", box_text(), cell(22, 24)))
@@ -113,16 +115,25 @@ hold({ down = true }, 100)
 check("door leads back to the garden", rd(0x05) == 0 and rd(0x03) >= 40 and rd(0x03) < 60, pos())
 check("music keeps playing after text and scene changes", rd(0x08) == 0 and rd(0x09) ~= 0,
       string.format("song %d on %d", rd(0x08), rd(0x09)))
+-- the chicken (garden actor 2) wanders near (40, 160); x at $0349, y at $0351
+local chicken_moved, chicken_home = false, true
+local function chicken()
+  local x, y = rd(0x349), rd(0x351)
+  if x ~= 40 or y ~= 160 then chicken_moved = true end
+  if math.abs(x - 40) > 32 or math.abs(y - 160) > 32 then chicken_home = false end
+end
 hold({}, 2)
 
 -- collision in the garden
 hold({ right = true }, 160)          -- right wall starts at x = 240
+chicken()
 check("walks right and stops at the wall", rd(0x02) == 227, pos() .. ", want x 227")
 check("faces right", rd(0x04) == 2, "facing " .. rd(0x04))
 hold({}, 2)
 check("standing frame shows side tile", rd(0x0201) == 8, "tile " .. rd(0x0201))
 
 hold({ down = true }, 200)           -- bottom wall starts at y = 208
+chicken()
 check("walks down and stops at the wall", rd(0x03) == 192, pos())
 
 hold({ up = true }, 20)              -- feet now level with the pond
@@ -137,6 +148,10 @@ hold({ left = true }, 120)           -- pond spans x 160-223, y 144-191
 check("pond blocks the way", rd(0x02) == 221, pos() .. ", want x 221")
 hold({ right = true }, 20)
 hold({ left = true }, 30)
+chicken()
+check("chicken wanders but stays near home", chicken_moved and chicken_home,
+      string.format("moved %s, stayed near %s, now %d,%d", tostring(chicken_moved),
+                    tostring(chicken_home), rd(0x349), rd(0x351)))
 check("pond trigger only speaks once", rd(0x06) == 0 and rd(0x07) ~= 0 and rd(0x02) == 221,
       pos() .. string.format(", in_text %d trigger %d", rd(0x06), rd(0x07)))
 

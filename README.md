@@ -95,9 +95,18 @@ fceux --loadlua tests/boot_test.lua projects/demo/build/game.nes
 
 - **Scenes:** pick one from the scene bar above the map, or add, rename and
   delete them there. **Player start** sets which scene the game begins in.
-- **Actors** are 16x16 characters or objects (tiles t, t+1, t+16, t+17 of
-  the sprite tiles). The player can't walk through them; facing one and
-  pressing **A** runs its script.
+- **Actors** are 16x16 characters or objects. The player can't walk through
+  them; facing one and pressing **A** runs its script. Select one to set:
+  - **Name**, used by script blocks.
+  - **Walk sheet**: animated walking and turning, from a 12-tile sheet laid
+    out like the player's; such actors turn to face the player when talked
+    to. Without it an actor is one picture (tiles t, t+1, t+16, t+17),
+    mirrored when it faces left.
+  - **Faces** which way it starts, **Movement** (stands still, or wanders
+    up to 32 pixels from where it starts, stopping at walls, the player and
+    other actors), and **Starts hidden**.
+- **Start script** (in the scene bar) runs each time the scene loads, before
+  the player can move: for example, hide an actor once a flag says it's gone.
 - **Triggers** are rectangles of tiles whose script runs when the player
   steps in (once per visit: they have to step out and back in again).
 - **Exits** are rectangles of tiles. Select one to choose the scene it leads
@@ -122,6 +131,9 @@ palette into the script (or click one to add it at the end), drag the
 | Change variable | Adds to a variable, or takes away with a minus number. It stops at 0 and 255 rather than wrapping round. |
 | If variable | Compares a variable with a number (=, &ne;, <, &ge;, >, &le;) and runs *then* or *otherwise*. |
 | Choice | Asks an optional one-line question with 2 to 4 answers (24 characters each). The player picks with Up/Down and **A**; each answer has its own blocks. |
+| Move | Walks the player, this actor, or another actor in the scene to x, y (across, then up or down; **Pick** to click the spot). The script waits until it arrives. Walls don't stop a scripted walk. |
+| Turn | Turns the player or an actor to face down, up, left or right. |
+| Hide actor / Show actor | Hidden actors aren't drawn, aren't solid and can't be talked to. |
 | Go to scene | Loads a scene with the player at x, y (**Pick** to click the spot). Ends the script. |
 | Wait | Pauses for a number of frames (60 = 1 second). |
 | Play song / Stop music | Starts a song (left alone if it's already playing) or stops the music. |
@@ -129,8 +141,9 @@ palette into the script (or click one to add it at the end), drag the
 The player can't move while a script runs. The demo uses a "met elder" flag
 so the elder and the sign say something different once you've met, and a
 "saw pond" flag so the pond's trigger only speaks once. On later visits the
-elder asks whether you'd like an apple, counts them in an "apples"
-variable, and stops at three.
+elder asks whether you'd like an apple, steps back to fetch one (Move
+blocks), counts them in an "apples" variable, and stops at three. A chicken
+wanders in the corner of the garden.
 
 ## Music
 

@@ -1,9 +1,9 @@
-"""Project file format for NES Studio (project.json, format 6).
+"""Project file format for NES Studio (project.json, format 7).
 
 A project is one JSON file:
 
   {
-    "format": 6,
+    "format": 7,
     "name": "Demo",
     "mapper": "auto",          cartridge: "auto", "nrom" (32 KB) or "uxrom" (128 KB)
     "palettes": {
@@ -27,9 +27,11 @@ A project is one JSON file:
         "map":     30 rows x 32 BG tile numbers,
         "attrs":   15 rows x 16 BG palette numbers (one per 16x16 area),
         "sprites": [{"x", "y", "tile", "palette", "flipH", "flipV"}, ...],
-        "actors":   [{"x", "y", "tile", "palette", "script"}, ...],
+        "actors":   [{"name", "x", "y", "tile", "palette", "sheet", "facing",
+                      "movement", "hidden", "script"}, ...],
         "exits":    [{"x", "y", "w", "h", "to", "toX", "toY"}, ...],
-        "triggers": [{"x", "y", "w", "h", "script"}, ...]
+        "triggers": [{"x", "y", "w", "h", "script"}, ...],
+        "start":    [script run each time the scene loads]
       }
     ]
   }
@@ -38,8 +40,13 @@ The player is 16x16. Its walk sheet has 6 frames, each 2x2 tiles, side by
 side in the 16-wide tile grid: down 1, down 2, up 1, up 2, side 1, side 2
 (side faces right), so it covers tiles tile..tile+11 and tile+16..tile+27.
 
-Actors are 16x16 too (tiles tile, tile+1, tile+16, tile+17), are solid, and
-run their script when the player faces them and presses A. Triggers run
+Actors are 16x16 too, are solid, and run their script when the player faces
+them and presses A. With "sheet" false an actor is one picture (tiles tile,
+tile+1, tile+16, tile+17), mirrored when facing left; with "sheet" true it
+has a walk sheet laid out like the player's and turns to face the player
+when talked to. "facing" is down, up, left or right; "movement" is "still"
+or "wander" (random steps near where it starts); "hidden" actors start out
+of sight until a Show actor block. Triggers run
 theirs when the player steps into them. Scripts are described in script.py.
 
 Exits are rectangles in tiles (x, y, w, h). When the middle of the player's
@@ -55,7 +62,8 @@ import font
 import music
 import script
 
-FORMAT = 6
+FORMAT = 7
+MOVEMENTS = ("still", "wander")
 MAPPERS = ("auto", "nrom", "uxrom")
 MUSIC_KEEP, MUSIC_STOP = -1, -2
 MAP_W, MAP_H = 32, 30
@@ -133,6 +141,16 @@ def upgrade(p):
     if p.get("format") == 5:
         p["variables"] = []
         p["format"] = 6
+    if p.get("format") == 6:
+        for scene in p["scenes"]:
+            for j, a in enumerate(scene["actors"]):
+                a.setdefault("name", f"Actor {j + 1}")
+                a.setdefault("sheet", False)
+                a.setdefault("facing", "down")
+                a.setdefault("movement", "still")
+                a.setdefault("hidden", False)
+            scene["start"] = []
+        p["format"] = 7
     return p
 
 
@@ -146,12 +164,13 @@ def _player_pos(x, y, where):
     _int(y, 8, 223, where + ".y")
 
 
-def _script(cmds, where, p):
+def _script(cmds, where, p, scene=None, owner=None):
     try:
         script.validate(cmds, where, {
             "flags": len(p["flags"]), "variables": len(p["variables"]),
             "variable_names": p["variables"], "scenes": len(p["scenes"]),
-            "songs": len(p["songs"])})
+            "songs": len(p["songs"]),
+            "actors": len(scene["actors"]) if scene else 0, "self": owner})
     except script.ScriptError as e:
         raise ProjectError(str(e)) from None
 
@@ -193,11 +212,27 @@ def _validate_scene(s, i, p):
     for j, a in enumerate(actors):
         aw = f"{w}.actors[{j}]"
         _player_pos(a["x"], a["y"], aw)
+        if not isinstance(a.get("name"), str):
+            raise ProjectError(f"{aw}.name: expected text")
         _int(a["tile"], 0, MAX_TILES - 1, aw + ".tile")
-        if a["tile"] % 16 == 15 or a["tile"] + 17 >= MAX_TILES:
-            raise ProjectError(f"{aw}.tile: a 16x16 actor needs tiles t, t+1, t+16, t+17")
+        if a.get("sheet") is True:
+            base = a["tile"]
+            if base % 16 > 16 - SHEET_W or base + 16 + SHEET_W > MAX_TILES:
+                raise ProjectError(f"{aw}.tile: a walk sheet is {SHEET_W} tiles wide and 2 "
+                                   f"rows tall, so it must start in columns 0-{16 - SHEET_W}")
+        elif a.get("sheet") is False:
+            if a["tile"] % 16 == 15 or a["tile"] + 17 >= MAX_TILES:
+                raise ProjectError(f"{aw}.tile: a 16x16 actor needs tiles t, t+1, t+16, t+17")
+        else:
+            raise ProjectError(f"{aw}.sheet: expected true or false")
         _int(a["palette"], 0, 3, aw + ".palette")
-        _script(a.get("script"), aw + ".script", p)
+        if a.get("facing") not in script.DIRECTIONS:
+            raise ProjectError(f"{aw}.facing: expected one of {', '.join(script.DIRECTIONS)}")
+        if a.get("movement") not in MOVEMENTS:
+            raise ProjectError(f"{aw}.movement: expected one of {', '.join(MOVEMENTS)}")
+        if not isinstance(a.get("hidden"), bool):
+            raise ProjectError(f"{aw}.hidden: expected true or false")
+        _script(a.get("script"), aw + ".script", p, s, j)
     for j, e in enumerate(_list(s.get("exits"), f"{w}.exits", MAX_EXITS)):
         ew = f"{w}.exits[{j}]"
         _rect(e, ew)
@@ -206,7 +241,8 @@ def _validate_scene(s, i, p):
     for j, t in enumerate(_list(s.get("triggers"), f"{w}.triggers", MAX_TRIGGERS)):
         tw = f"{w}.triggers[{j}]"
         _rect(t, tw)
-        _script(t.get("script"), tw + ".script", p)
+        _script(t.get("script"), tw + ".script", p, s)
+    _script(s.get("start"), f"{w}.start", p, s)
 
 
 def validate(p):
@@ -341,10 +377,26 @@ SIGN = ["0000000000000000", "0111111111111110", "1222222222222221",
         "0000000000000000"]
 
 
+CHICKEN = ["0000000000000000", "0000000000110000", "0000000001331000",
+           "0000000012221000", "0000000012121000", "0000000012222311",
+           "0000000012221100", "0001100122221000", "0012211222221000",
+           "0012222222221000", "0001222222210000", "0000122222100000",
+           "0000011111000000", "0000001001000000", "0000003003000000",
+           "0000033033000000"]
+
+
+def _actor(name, x, y, tile, palette, script, **more):
+    a = {"name": name, "x": x, "y": y, "tile": tile, "palette": palette, "sheet": False,
+         "facing": "down", "movement": "still", "hidden": False, "script": script}
+    a.update(more)
+    return a
+
+
 def _blank_scene(name, fill):
     return {"name": name, "map": [[fill] * MAP_W for _ in range(MAP_H)],
             "attrs": [[0] * ATTR_W for _ in range(ATTR_H)],
-            "sprites": [], "actors": [], "exits": [], "triggers": [], "music": MUSIC_KEEP}
+            "sprites": [], "actors": [], "exits": [], "triggers": [], "music": MUSIC_KEEP,
+            "start": []}
 
 
 def _walls(scene, door_top, door_bottom):
@@ -387,7 +439,7 @@ def default_project(name="Demo"):
     sprite[12] = [                              # 12 heart
         "00000000", "01100110", "12211221", "12222221",
         "12222221", "01222210", "00122100", "00011000"]
-    place_sheet(sprite, 32, [ELDER, SIGN])      # elder 32, sign 34
+    place_sheet(sprite, 32, [ELDER, SIGN, CHICKEN])   # elder 32, sign 34, chicken 36
 
     garden = _blank_scene("Garden", 1)
     _walls(garden, door_top=True, door_bottom=False)
@@ -404,15 +456,16 @@ def default_project(name="Demo"):
         {"x": 200, "y": 64, "tile": 12, "palette": 1, "flipH": False, "flipV": False},
     ]
     met_elder, saw_pond = 0, 1                 # flag numbers
-    garden["actors"] = [{
-        "x": 72, "y": 40, "tile": 34, "palette": 3,
-        "script": [{
+    garden["actors"] = [
+        _actor("Sign", 72, 40, 34, 3, [{
             "type": "if", "flag": met_elder,
             "then": [{"type": "text", "text": "THE GARDEN\n\nThe elder says: mind the pond!"}],
             "else": [{"type": "text", "text": "THE GARDEN\n\nThe house is through the gap in "
                                               "the north wall. Someone lives there."}],
-        }],
-    }]
+        }]),
+        _actor("Chicken", 40, 160, 36, 3, [{"type": "text", "text": "Cluck cluck!"}],
+               facing="right", movement="wander"),
+    ]
     garden["triggers"] = [{
         "x": 18, "y": 16, "w": 11, "h": 9,
         "script": [{
@@ -429,9 +482,7 @@ def default_project(name="Demo"):
     _walls(house, door_top=False, door_bottom=True)
     house["attrs"] = [[1] * ATTR_W for _ in range(ATTR_H)]
     apples = 0                                 # variable number
-    house["actors"] = [{
-        "x": 120, "y": 96, "tile": 32, "palette": 2,
-        "script": [{
+    house["actors"] = [_actor("Elder", 120, 96, 32, 2, [{
             "type": "if", "flag": met_elder,
             "then": [{
                 "type": "choice", "text": "Back again! Want an apple?",
@@ -440,7 +491,10 @@ def default_project(name="Demo"):
                         "type": "ifVar", "var": apples, "test": ">=", "value": 3,
                         "then": [{"type": "text", "text": "You have {apples} already! "
                                                           "Leave some for the birds."}],
-                        "else": [{"type": "changeVar", "var": apples, "amount": 1},
+                        "else": [{"type": "move", "actor": "self", "x": 120, "y": 80},
+                                 {"type": "wait", "frames": 20},
+                                 {"type": "move", "actor": "self", "x": 120, "y": 96},
+                                 {"type": "changeVar", "var": apples, "amount": 1},
                                  {"type": "text", "text": "Here you go! You have {apples} "
                                                           "apples now."}],
                     }]},
@@ -453,8 +507,7 @@ def default_project(name="Demo"):
                                               "Press A to talk to people and walk through gaps "
                                               "in the walls to change scene."},
                      {"type": "setFlag", "flag": met_elder}],
-        }],
-    }]
+        }])]
     house["exits"] = [{"x": 14, "y": 26, "w": 4, "h": 2, "to": 0, "toX": 120, "toY": 40}]
 
     return {

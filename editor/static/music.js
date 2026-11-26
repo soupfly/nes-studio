@@ -205,6 +205,7 @@ function deleteSong() {
     if (sc.music === gone) sc.music = -1;
     else if (sc.music > gone) sc.music--;
     for (const holder of [...sc.actors, ...sc.triggers]) holder.script = dropSongRefs(holder.script, gone);
+    sc.start = dropSongRefs(sc.start, gone);
   }
   mus.song = Math.max(0, gone - 1);
   markDirty();

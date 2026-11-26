@@ -113,3 +113,6 @@ header button, header a, header label { white-space: nowrap; }
 .branch-label.answer { text-transform: none; letter-spacing: 0; color: #f0b27a; display: flex; align-items: center; gap: 6px; margin-top: 8px; }
 .lineinput input { background: #121317; color: #e6e6e6; border: 1px solid #3a3e47; border-radius: 4px; padding: 3px 6px; font: 13px monospace; text-transform: uppercase; }
 .small-note { font-weight: normal; font-size: 11px; }
+.chip-move, .chip-face, .chip-hideActor, .chip-showActor,
+.block-move > .block-head, .block-face > .block-head, .block-hideActor > .block-head, .block-showActor > .block-head { background: #b3d97a; }
+#inspector input[type=text], #inspector input:not([type]) { background: #121317; color: #e6e6e6; border: 1px solid #3a3e47; border-radius: 4px; padding: 3px 6px; font: inherit; }

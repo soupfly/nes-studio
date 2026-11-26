@@ -87,8 +87,10 @@ hold({}, 25);
 check("flag changes what the elder says", rd(6) !== 0 && boxText() === "C2 C1", `text starts ${boxText()}, want C2 C1 (BA)`);
 check("choice shows the cursor on the first answer", cell(24, 3) === 0xF0 && cell(25, 3) === 0xC0,
   `row 24 ${hex(cell(24, 3))} row 25 ${hex(cell(25, 3))}`);
-hold({ A: true }, 2);
-hold({}, 40);
+hold({ A: true }, 2);           // "Yes please": the elder walks off for one
+hold({}, 22);
+check("elder walks off to fetch it", nes.ram[0x350] < 96, `elder y ${nes.ram[0x350]}`);
+hold({}, 80);
 check("choosing Yes adds an apple", nes.ram[0x328] === 1, `apples ${nes.ram[0x328]}`);
 check("text shows the variable", boxText() === "C8 C5" && cell(22, 24) === 0xDC,
   `text starts ${boxText()}, column 24 ${hex(cell(22, 24))}, want C8 C5 and DC (1)`);
@@ -110,14 +112,23 @@ pressA();
 hold({ down: true }, 100);
 check("door leads back to the garden", rd(5) === 0 && rd(3) >= 40 && rd(3) < 60, pos());
 check("music keeps playing after text and scene changes", rd(8) === 0 && rd(9) !== 0, `song ${rd(8)} on ${rd(9)}`);
+// the chicken (garden actor 2) wanders near (40, 160); x at $0349, y at $0351
+let chickenMoved = false, chickenHome = true;
+function chicken() {
+  const x = nes.ram[0x349], y = nes.ram[0x351];
+  if (x !== 40 || y !== 160) chickenMoved = true;
+  if (Math.abs(x - 40) > 32 || Math.abs(y - 160) > 32) chickenHome = false;
+}
 hold({}, 2);
 
 hold({ right: true }, 160);
+chicken();
 check("walks right and stops at the wall", rd(2) === 227, pos() + ", want x 227");
 check("faces right", rd(4) === 2, `facing ${rd(4)}`);
 hold({}, 2);
 check("standing frame shows side tile", nes.ram[0x201] === 8, `tile ${nes.ram[0x201]}`);
 hold({ down: true }, 200);
+chicken();
 check("walks down and stops at the wall", rd(3) === 192, pos());
 hold({ up: true }, 20);
 hold({ left: true }, 3);
@@ -130,6 +141,9 @@ hold({ left: true }, 120);
 check("pond blocks the way", rd(2) === 221, pos() + ", want x 221");
 hold({ right: true }, 20);
 hold({ left: true }, 30);
+chicken();
+check("chicken wanders but stays near home", chickenMoved && chickenHome,
+  `moved ${chickenMoved}, stayed near ${chickenHome}, now ${nes.ram[0x349]},${nes.ram[0x351]}`);
 check("pond trigger only speaks once", rd(6) === 0 && rd(7) !== 0 && rd(2) === 221,
   `${pos()}, in_text ${rd(6)} trigger ${rd(7)}`);
 

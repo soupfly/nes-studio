@@ -192,6 +192,12 @@ def warnings(p):
             _script_warnings(p, a["script"], f"scene '{s['name']}' actor {j + 1}", out)
         for j, t in enumerate(s["triggers"]):
             _script_warnings(p, t["script"], f"scene '{s['name']}' trigger {j + 1}", out)
+        _script_warnings(p, s["start"], f"scene '{s['name']}' start script", out)
+        for j, a in enumerate(s["actors"]):
+            if a["movement"] == "wander" and not a["hidden"] and \
+                    player_blocked(p, dict(s, actors=[]), a["x"], a["y"]):
+                out.append(f"scene '{s['name']}' actor {j + 1} starts on a solid tile "
+                           "and can't wander")
     return out
 
 
@@ -217,20 +223,25 @@ def scene_blobs(p):
                f"scene{i}_spr:", _bytes_asm(encode_sprites(s)),
                f"scene{i}_act:", f"    .byte {len(s['actors'])}"]
         for j, a in enumerate(s["actors"]):
-            out.append(f"    .byte {a['x']}, {a['y']}, {a['tile']}, {sprite_attr(a)}")
+            flags = ((1 if a["sheet"] else 0) | (2 if a["movement"] == "wander" else 0)
+                     | (4 if a["hidden"] else 0))
+            out.append(f"    .byte {a['x']}, {a['y']}, {a['tile']}, {sprite_attr(a)}, "
+                       f"{flags}, {script.DIRECTIONS.index(a['facing'])}")
             out.append(f"    .word scene{i}_actor{j}")
         out += [f"scene{i}_exit:", _bytes_asm(encode_exits(s)), f"scene{i}_trig:"]
         out += encode_triggers(s, [f"scene{i}_trigger{j}" for j in range(len(s["triggers"]))])
-        size = (1024 + 1 + 4 * len(s["sprites"]) + 1 + 6 * len(s["actors"])
+        size = (1024 + 1 + 4 * len(s["sprites"]) + 1 + 8 * len(s["actors"])
                 + 1 + 7 * len(s["exits"]) + 1 + 6 * len(s["triggers"]))
         for j, a in enumerate(s["actors"]):
             out += script.compile_script(a["script"], f"scene{i}_actor{j}", texts,
-                                         p["variables"])
+                                         p["variables"], owner=j)
             size += script.size(a["script"])
         for j, t in enumerate(s["triggers"]):
             out += script.compile_script(t["script"], f"scene{i}_trigger{j}", texts,
                                          p["variables"])
             size += script.size(t["script"])
+        out += script.compile_script(s["start"], f"scene{i}_start", texts, p["variables"])
+        size += script.size(s["start"])
         for k, (label, data) in enumerate(texts):
             out += [f"scene{i}_{label}:", _bytes_asm(data)]
             size += len(data)
@@ -285,7 +296,7 @@ def scenes_inc(p, mapper):
         "scene_music: .byte " + ", ".join(f"${m:02X}" for m in music),
     ]
     for table, label in (("nt", "nt"), ("spr", "spr"), ("act", "act"), ("exit", "exit"),
-                         ("trig", "trig")):
+                         ("trig", "trig"), ("start", "start")):
         names = ", ".join(f"scene{i}_{label}" for i in range(n))
         out.append(f"scene_{table}_lo: .lobytes {names}")
         out.append(f"scene_{table}_hi: .hibytes {names}")

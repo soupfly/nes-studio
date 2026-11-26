@@ -20,14 +20,18 @@
 ;   scenes.inc    start position, player sheet, and per scene:
 ;                 sceneN_nt   1024 bytes: 960 tile numbers + 64 attribute bytes
 ;                 sceneN_spr  count, then OAM entries (y-1, tile, attr, x)
-;                 sceneN_act  count, then x, y, tile, attr, script pointer (6 bytes)
+;                 sceneN_act  count, then x, y, tile, attr, flags, facing,
+;                             script pointer (8 bytes each)
 ;                 sceneN_exit count, then x0, y0, x1, y1 (tiles), to, toX, toY
 ;                 sceneN_trig count, then x0, y0, x1, y1 (tiles), script pointer
+;                 sceneN_start the scene's start script
 ;                 scripts     bytecode, see "Scripts" below
 ;                 text        page count, then PAGE_LINES x LINE_CHARS bytes a page;
 ;                             a byte below $20 prints that variable's value
 ;
 ; OAM: slots 0-3 player, then 4 per actor, then the scene's sprites.
+; Actors are copied into RAM (act_* arrays) when a scene loads, so they can
+; move, turn and hide; they go back to their ROM places on the next load.
 
 .include "font.inc"
 
@@ -68,7 +72,16 @@ HIT_R = 12
 HIT_T = 8
 HIT_B = 15
 ACTOR_TOP = 4           ; actors block from 4 pixels below their top edge
-ACTOR_SIZE = 6          ; bytes per actor record
+ACTOR_SIZE = 8          ; bytes per actor record
+MAX_ACTORS = 8
+; act_flags bits (the first three come from the ROM record)
+AF_SHEET    = %00000001 ; has a walk sheet like the player's
+AF_WANDER   = %00000010 ; wanders near its starting place
+AF_HIDDEN   = %00000100 ; not drawn, not solid, can't be talked to
+AF_WALKING  = %00001000 ; heading for act_tx/act_ty
+AF_SCRIPTED = %00010000 ; a script is moving it: walls don't stop it
+WANDER_RANGE = 32       ; wanderers stay this close to where they started
+PLAYER_ID = $FF         ; actor number scripts use for the player
 EXIT_SIZE = 7           ; bytes per exit record
 TRIG_SIZE = 6           ; bytes per trigger record
 
@@ -87,7 +100,10 @@ OP_ADDVAR = 10          ; variable, amount (stops at 255)
 OP_SUBVAR = 11          ; variable, amount (stops at 0)
 OP_IFVAR = 12           ; variable, test, value, else pointer (2)
 OP_CHOICE = 13          ; count, prompt line, count x option lines, count x pointers
-OP_COUNT = 14
+OP_MOVE  = 14           ; actor ($FF = player), x, y: walk there
+OP_FACE  = 15           ; actor, direction
+OP_SHOW  = 16           ; actor, 0 = hide / 1 = show
+OP_COUNT = 17
 
 VAR_MARK_END = $20      ; text bytes below this print a variable
 CHOICE_TOP = BOX_TEXT + 2   ; first answer's row
@@ -172,6 +188,14 @@ num_place:   .res 1
 num_started: .res 1
 choice_n:    .res 1     ; answers in a choice
 choice_i:    .res 1     ; answer the cursor is on
+actor_n:     .res 1     ; actors in this scene
+act_i:       .res 1     ; loop counter for draw_actors
+ignore_actor:.res 1     ; actor being moved ($FF = the player)
+act_move:    .res 1     ; actor a script is moving
+move_tx:     .res 1     ; where a script is walking the player
+move_ty:     .res 1
+rng:         .res 1     ; random number state
+oam_save:    .res 1
 job_len:     .res 1     ; VRAM job for the next NMI: up to 32 bytes
 job_addr:    .res 2
 triggers:    .res 2
@@ -185,6 +209,18 @@ oam: .res 256           ; shadow OAM, copied to the PPU every NMI
 job_buf: .res 32
 flags:   .res 8         ; 64 flags, cleared at power-on ($0320)
 vars:    .res 32        ; 32 variables, cleared at power-on ($0328)
+act_x:     .res MAX_ACTORS
+act_y:     .res MAX_ACTORS
+act_tile:  .res MAX_ACTORS
+act_attr:  .res MAX_ACTORS
+act_flags: .res MAX_ACTORS
+act_face:  .res MAX_ACTORS
+act_anim:  .res MAX_ACTORS
+act_tx:    .res MAX_ACTORS
+act_ty:    .res MAX_ACTORS
+act_hx:    .res MAX_ACTORS  ; home: where it started in this scene
+act_hy:    .res MAX_ACTORS
+act_timer: .res MAX_ACTORS  ; frames until a wanderer's next step
 
 .segment "CODE"
 
@@ -221,6 +257,8 @@ reset:
     bit PPUSTATUS
     bpl @vblank2
 
+    lda #$A5
+    sta rng
     lda #$FF
     sta mus_song
     jsr silence_all
@@ -246,7 +284,9 @@ main_loop:
     jsr try_talk
 @no_talk:
     jsr move_player
+    jsr update_actors
     jsr draw_player
+    jsr draw_actors
     jsr check_exits
     bcs @moved_scene        ; a new scene starts outside every trigger
     jsr check_triggers
@@ -386,6 +426,7 @@ load_scene:
     dex
     bne @nt
 
+    jsr init_actors
     jsr load_scene_sprites
     jsr draw_player
     jsr trigger_here        ; arriving inside a trigger doesn't fire it
@@ -413,6 +454,55 @@ load_scene:
     beq @keep_music
     jsr play_song
 @keep_music:
+    ldx cur_scene           ; and its start script
+    lda scene_start_lo,x
+    sta script_ptr
+    lda scene_start_hi,x
+    sta script_ptr+1
+    jmp run_script
+
+; Copy the scene's actors from ROM into the act_* arrays.
+init_actors:
+    ldy #0
+    lda (actors),y
+    sta actor_n
+    iny
+    ldx #0
+@loop:
+    cpx actor_n
+    beq @done
+    lda (actors),y
+    sta act_x,x
+    sta act_hx,x
+    iny
+    lda (actors),y
+    sta act_y,x
+    sta act_hy,x
+    iny
+    lda (actors),y
+    sta act_tile,x
+    iny
+    lda (actors),y
+    sta act_attr,x
+    iny
+    lda (actors),y
+    sta act_flags,x
+    iny
+    lda (actors),y
+    sta act_face,x
+    iny
+    iny
+    iny                     ; the script pointer stays in ROM
+    lda #0
+    sta act_anim,x
+    jsr random
+    and #63
+    clc
+    adc #20
+    sta act_timer,x
+    inx
+    jmp @loop
+@done:
     rts
 
 ; Fill OAM slots 4-63: actors (4 sprites each), then the scene's sprites.
@@ -423,40 +513,21 @@ load_scene_sprites:
     sta oam,x
     inx
     bne @hide
-
-    ldx #16             ; X = OAM offset being filled
-    ldy #0
-    lda (actors),y
-    sta count
-    iny
-@actor:
-    lda count
-    beq @sprites
-    dec count
-    lda (actors),y
-    sta ax
-    iny
-    lda (actors),y
-    sta ay
-    iny
-    lda (actors),y
-    sta tmp
-    iny
-    lda (actors),y
-    sta tmp2
-    iny
-    iny
-    iny                 ; skip the text pointer
-    jsr put_meta
-    jmp @actor
-
-@sprites:
+    jsr draw_actors
+    lda actor_n             ; the scene's sprites go after the actors
+    asl a
+    asl a
+    asl a
+    asl a
+    clc
+    adc #16
+    tax
     ldy #0
     lda (scene_spr),y
     beq @done
     asl a
     asl a
-    sta count           ; bytes to copy
+    sta count               ; bytes to copy
     iny
 @copy:
     lda (scene_spr),y
@@ -468,8 +539,229 @@ load_scene_sprites:
 @done:
     rts
 
+; Write every actor's 4 sprites to OAM from slot 4 (hidden ones off screen).
+draw_actors:
+    lda #0
+    sta act_i
+@loop:
+    ldy act_i
+    cpy actor_n
+    beq @done
+    tya
+    asl a
+    asl a
+    asl a
+    asl a
+    clc
+    adc #16
+    tax                     ; X = OAM offset
+    lda act_flags,y
+    and #AF_HIDDEN
+    bne @hidden
+    lda act_x,y
+    sta ax
+    lda act_y,y
+    sta ay
+    lda act_tile,y
+    sta tmp
+    lda act_flags,y
+    and #AF_SHEET
+    beq @picture
+    stx oam_save            ; walk sheet: pick the frame like the player's
+    ldx act_face,y
+    lda face_offset,x
+    clc
+    adc tmp
+    sta tmp
+    lda act_flags,y
+    and #AF_WALKING
+    beq @standing
+    lda act_anim,y
+    and #$08
+    lsr a
+    lsr a
+    clc
+    adc tmp
+    sta tmp
+@standing:
+    ldx oam_save
+@picture:
+    lda act_attr,y
+    sta tmp2
+    lda act_face,y
+    cmp #FACE_LEFT
+    bne @put
+    lda tmp2
+    ora #$40                ; facing left: mirrored
+    sta tmp2
+@put:
+    jsr put_meta
+    inc act_i
+    jmp @loop
+@hidden:
+    lda #$FF
+    sta oam,x
+    sta oam+4,x
+    sta oam+8,x
+    sta oam+12,x
+    inc act_i
+    jmp @loop
+@done:
+    rts
+
+; Move wanderers and anyone walking somewhere. X = actor in the helpers.
+update_actors:
+    ldx #0
+@loop:
+    cpx actor_n
+    beq @done
+    lda act_flags,x
+    and #AF_HIDDEN
+    bne @next
+    lda act_flags,x
+    and #AF_WALKING
+    bne @walk
+    lda act_flags,x
+    and #AF_WANDER
+    beq @next
+    dec act_timer,x
+    bne @next
+    jsr wander_step
+    jmp @next
+@walk:
+    jsr step_actor
+@next:
+    inx
+    jmp @loop
+@done:
+    rts
+
+; Choose a random step of 16 pixels for wanderer X, staying near home.
+wander_step:
+    jsr random
+    and #63
+    clc
+    adc #40
+    sta act_timer,x         ; next decision in 40-103 frames
+    jsr random
+    and #3
+    tay
+    lda act_x,x
+    clc
+    adc wander_dx,y
+    sta tmp
+    lda act_y,x
+    clc
+    adc wander_dy,y
+    sta tmp2
+    lda tmp                 ; within WANDER_RANGE of home?
+    sec
+    sbc act_hx,x
+    clc
+    adc #WANDER_RANGE
+    cmp #WANDER_RANGE * 2 + 1
+    bcs @stay
+    lda tmp2
+    sec
+    sbc act_hy,x
+    clc
+    adc #WANDER_RANGE
+    cmp #WANDER_RANGE * 2 + 1
+    bcs @stay
+    lda tmp                 ; and on screen?
+    cmp #241
+    bcs @stay
+    lda tmp2
+    cmp #8
+    bcc @stay
+    cmp #224
+    bcs @stay
+    lda tmp
+    sta act_tx,x
+    lda tmp2
+    sta act_ty,x
+    lda act_flags,x
+    ora #AF_WALKING
+    sta act_flags,x
+@stay:
+    rts
+
+; One pixel towards actor X's target (x first, then y). A wanderer stops at
+; walls, the player and other actors; a scripted move goes through. X kept.
+step_actor:
+    lda act_x,x
+    cmp act_tx,x
+    beq @vertical
+    bcc @right
+    lda #FACE_LEFT
+    sta act_face,x
+    lda act_x,x
+    sec
+    sbc #1
+    ldy act_y,x
+    jmp @try
+@right:
+    lda #FACE_RIGHT
+    sta act_face,x
+    lda act_x,x
+    clc
+    adc #1
+    ldy act_y,x
+    jmp @try
+@vertical:
+    lda act_y,x
+    cmp act_ty,x
+    beq @stop
+    bcc @down
+    lda #FACE_UP
+    sta act_face,x
+    ldy act_y,x
+    dey
+    lda act_x,x
+    jmp @try
+@down:
+    lda #FACE_DOWN
+    sta act_face,x
+    ldy act_y,x
+    iny
+    lda act_x,x
+@try:                       ; A = new x, Y = new y
+    sta test_px
+    sty test_py
+    lda act_flags,x
+    and #AF_SCRIPTED
+    bne @go
+    stx ignore_actor
+    jsr box_blocked
+    ldx ignore_actor
+    bcs @stop
+@go:
+    lda test_px
+    sta act_x,x
+    lda test_py
+    sta act_y,x
+    inc act_anim,x
+    rts
+@stop:
+    lda act_flags,x
+    and #<~(AF_WALKING | AF_SCRIPTED)
+    sta act_flags,x
+    lda #0
+    sta act_anim,x
+    rts
+
+; A = next random number (8-bit LFSR).
+random:
+    lda rng
+    asl a
+    bcc @done
+    eor #$1D
+@done:
+    sta rng
+    rts
+
 ; Write a 16x16 sprite (tiles tmp, +1, +16, +17, attr tmp2) at (ax, ay)
-; to OAM at offset X, and move X on by 16. Leaves Y alone.
+; to OAM at offset X, and move X on by 16. Attribute bit $40 mirrors it.
 put_meta:
     lda ay
     sec
@@ -501,6 +793,20 @@ put_meta:
     adc #8
     sta oam+7,x
     sta oam+15,x
+    lda tmp2
+    and #$40
+    beq @next
+    lda oam+1,x             ; mirrored: left and right tiles swap
+    ldy oam+5,x
+    sta oam+5,x
+    tya
+    sta oam+1,x
+    lda oam+9,x
+    ldy oam+13,x
+    sta oam+13,x
+    tya
+    sta oam+9,x
+@next:
     txa
     clc
     adc #16
@@ -645,6 +951,8 @@ check_triggers:
 ; Player
 
 move_player:
+    lda #PLAYER_ID
+    sta ignore_actor
     lda #0
     sta moving
 
@@ -758,49 +1066,68 @@ box_blocked:
 @hit:
     rts
 
-; Carry set if the feet box (feet_l..feet_r, feet_t..feet_b) overlaps an actor.
+; Carry set if the feet box (feet_l..feet_r, feet_t..feet_b) overlaps a
+; shown actor other than ignore_actor, or the player when an actor is moving.
 actor_overlap:
-    ldy #0
-    lda (actors),y
-    sta count
-    iny
+    ldx #0
 @loop:
-    lda count
-    beq @none
-    dec count
-    lda (actors),y
+    cpx actor_n
+    beq @player
+    cpx ignore_actor
+    beq @next
+    lda act_flags,x
+    and #AF_HIDDEN
+    bne @next
+    lda act_x,x
     sta ax
-    iny
-    lda (actors),y
+    lda act_y,x
     sta ay
-    tya
+    jsr body_hit
+    bcs @hit
+@next:
+    inx
+    jmp @loop
+@player:
+    lda ignore_actor
+    cmp #PLAYER_ID
+    beq @none               ; it's the player who is moving
+    lda player_x
+    sta ax
+    lda player_y
+    sta ay
+    jmp body_hit
+@none:
     clc
-    adc #(ACTOR_SIZE - 1)
-    tay                     ; Y = next record
+@hit:
+    rts
+
+; Carry set if a 16x16 body at (ax, ay) (solid from ACTOR_TOP down) overlaps
+; the feet box. Keeps X.
+body_hit:
     lda ax
     cmp feet_r
     beq @x_ok
-    bcs @loop               ; actor starts right of the feet
+    bcs @miss               ; body starts right of the feet
 @x_ok:
     clc
     adc #15
     cmp feet_l
-    bcc @loop               ; actor ends left of the feet
+    bcc @miss               ; body ends left of the feet
     lda ay
     clc
     adc #ACTOR_TOP
     cmp feet_b
     beq @y_ok
-    bcs @loop               ; actor body starts below the feet
+    bcs @miss               ; body starts below the feet
 @y_ok:
     lda ay
     clc
     adc #15
     cmp feet_t
-    bcc @loop               ; actor ends above the feet
+    bcc @miss               ; body ends above the feet
     sec
     rts
-@none:
+@miss:
     clc
     rts
 
@@ -902,7 +1229,8 @@ draw_player:
 ; ---------------------------------------------------------------------------
 ; Talking
 
-; A was pressed: if an actor is just in front of the player, run its script.
+; A was pressed: if an actor is just in front of the player, it turns to
+; face them (if it has a walk sheet) and its script runs.
 try_talk:
     ldx facing
     lda player_x
@@ -913,30 +1241,40 @@ try_talk:
     clc
     adc probe_dy,x
     sta pt_y
-    ldy #0
-    lda (actors),y
-    sta count
-    iny
+    ldx #0
 @loop:
-    lda count
+    cpx actor_n
     beq @none
-    dec count
+    lda act_flags,x
+    and #AF_HIDDEN
+    bne @next
     lda pt_x
     sec
-    sbc (actors),y          ; pt_x - actor x
+    sbc act_x,x
     cmp #16
     bcs @next               ; outside 0-15 (a borrow wraps to 128+)
-    iny
     lda pt_y
     sec
-    sbc (actors),y
-    dey
+    sbc act_y,x
     cmp #16
     bcs @next
-    iny                     ; hit: text pointer is at +4
-    iny
-    iny
-    iny
+    lda act_flags,x         ; found one
+    and #AF_SHEET
+    beq @script
+    ldy facing
+    lda face_opposite,y
+    sta act_face,x
+    stx act_move
+    jsr draw_actors
+    ldx act_move
+@script:
+    txa                     ; its script pointer is at 1 + X*8 + 6
+    asl a
+    asl a
+    asl a
+    clc
+    adc #7
+    tay
     lda (actors),y
     sta script_ptr
     iny
@@ -944,10 +1282,7 @@ try_talk:
     sta script_ptr+1
     jmp run_script
 @next:
-    tya
-    clc
-    adc #ACTOR_SIZE
-    tay
+    inx
     jmp @loop
 @none:
     rts
@@ -1511,6 +1846,129 @@ put_cursor:                 ; A = tile, at the current answer's row
     lda #1
     jmp queue_job
 
+; actor, x, y: walk an actor (or the player) there, waiting until it arrives
+op_move:
+    ldy #1
+    lda (script_ptr),y
+    cmp #PLAYER_ID
+    beq @player
+    tax
+    iny
+    lda (script_ptr),y
+    sta act_tx,x
+    iny
+    lda (script_ptr),y
+    sta act_ty,x
+    lda act_flags,x
+    ora #AF_WALKING | AF_SCRIPTED
+    sta act_flags,x
+    stx act_move
+@actor_walk:
+    ldx act_move
+    jsr step_actor
+    jsr draw_actors
+    jsr wait_frame
+    ldx act_move
+    lda act_flags,x
+    and #AF_WALKING
+    bne @actor_walk
+    jsr draw_actors
+    lda #4
+    jmp script_next
+@player:
+    iny
+    lda (script_ptr),y
+    sta move_tx
+    iny
+    lda (script_ptr),y
+    sta move_ty
+@player_walk:
+    jsr step_player
+    php
+    jsr draw_player
+    jsr wait_frame
+    plp
+    bcc @player_walk
+    lda #4
+    jmp script_next
+
+; One pixel of a scripted player walk. Carry set once there.
+step_player:
+    lda player_x
+    cmp move_tx
+    beq @vertical
+    bcc @right
+    dec player_x
+    lda #FACE_LEFT
+    bne @stepped
+@right:
+    inc player_x
+    lda #FACE_RIGHT
+    bne @stepped
+@vertical:
+    lda player_y
+    cmp move_ty
+    beq @there
+    bcc @down
+    dec player_y
+    lda #FACE_UP
+    bne @stepped
+@down:
+    inc player_y
+    lda #FACE_DOWN
+@stepped:
+    sta facing
+    inc anim
+    clc
+    rts
+@there:
+    lda #0
+    sta anim
+    sec
+    rts
+
+; actor, direction
+op_face:
+    ldy #2
+    lda (script_ptr),y
+    pha
+    dey
+    lda (script_ptr),y
+    cmp #PLAYER_ID
+    bne @actor
+    pla
+    sta facing
+    jsr draw_player
+    jmp @done
+@actor:
+    tax
+    pla
+    sta act_face,x
+    jsr draw_actors
+@done:
+    lda #3
+    jmp script_next
+
+; actor, 0 = hide / 1 = show
+op_show:
+    ldy #1
+    lda (script_ptr),y
+    tax
+    iny
+    lda (script_ptr),y
+    bne @show
+    lda act_flags,x
+    ora #AF_HIDDEN
+    bne @store
+@show:
+    lda act_flags,x
+    and #<~AF_HIDDEN
+@store:
+    sta act_flags,x
+    jsr draw_actors
+    lda #3
+    jmp script_next
+
 ; flag number at script offset 1 -> X = byte in flags, A = its bit
 flag_bit:
     ldy #1
@@ -1767,6 +2225,10 @@ probe_dy:       .byte 20, 3, 12, 12
 bit_mask:       .byte $01, $02, $04, $08, $10, $20, $40, $80
 op_table:       .word op_end, op_text, op_set, op_clear, op_if, op_jump, op_scene, op_wait
                 .word op_music, op_setvar, op_addvar, op_subvar, op_ifvar, op_choice
+                .word op_move, op_face, op_show
+face_opposite:  .byte 1, 0, 3, 2        ; down<->up, right<->left
+wander_dx:      .byte 0, 0, 16, <-16    ; down, up, right, left
+wander_dy:      .byte 16, <-16, 0, 0
 test_masks:     .byte 2, 5, 1, 6, 4, 3  ; = != < >= > <= as less/equal/greater bits
 .if MAPPER = 2
 bank_table:     .byte 0, 1, 2, 3, 4, 5, 6, 7
