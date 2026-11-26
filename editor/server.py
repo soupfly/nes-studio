@@ -1,13 +1,20 @@
 """NES Studio editor server (Python stdlib only).
 
-  python3 editor/server.py [PROJECT_DIR] [--port 8765]
+  python3 editor/server.py [PROJECT_DIR] [--port 8765] [--projects FOLDER]
 
 Serves the editor page on http://127.0.0.1:8765 and a small JSON API:
-  GET  /api/project   the project.json
+  GET  /api/project   the open project's project.json
   PUT  /api/project   save project.json (validated first)
   POST /api/build     build the ROM, returns {"ok", "log"}
   GET  /api/rom       download build/game.nes
   POST /api/run       open the ROM in an installed emulator
+  GET  /api/projects  projects in the projects folder, recent ones, the open one
+  POST /api/open      {"path"}: switch to another project folder
+  POST /api/new       {"name"}: make a starter project in the projects folder
+  POST /api/saveas    {"name", "project"}: save this project as a new one
+
+New projects go in the projects folder (--projects, default projects/ here).
+Recently opened projects are remembered in ~/.config/nes-studio/recent.json.
 """
 
 import argparse
@@ -24,14 +31,20 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import build as builder  # noqa: E402
 import project as proj  # noqa: E402
+import workspace as ws  # noqa: E402
 
 STATIC = os.path.join(HERE, "static")
 EMULATORS = ("fceux", "mesen", "nestopia", "retroarch")
 MAX_BODY = 4 * 1024 * 1024
+RECENT_FILE = os.path.join(os.path.expanduser("~"), ".config", "nes-studio", "recent.json")
 
 
 class Handler(BaseHTTPRequestHandler):
-    project_dir = None
+    workspace = None
+
+    @property
+    def project_dir(self):
+        return self.workspace.current
 
     def log_message(self, fmt, *args):
         pass  # keep the terminal quiet
@@ -75,8 +88,16 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def read_json(self):
+        length = int(self.headers.get("Content-Length", 0))
+        if length > MAX_BODY:
+            raise ValueError("request too large")
+        return json.loads(self.rfile.read(length) or b"{}")
+
     def do_GET(self):
         path = self.path.split("?", 1)[0]
+        if path == "/api/projects":
+            return self.send_json(self.workspace.listing())
         if path == "/api/project":
             try:   # loading upgrades older project formats
                 return self.send_json(proj.load(self.project_path()))
@@ -118,6 +139,18 @@ class Handler(BaseHTTPRequestHandler):
             except (builder.BuildError, proj.ProjectError, OSError, KeyError) as e:
                 log.append(f"build failed: {e}")
                 return self.send_json({"ok": False, "log": "\n".join(log)})
+        if self.path in ("/api/open", "/api/new", "/api/saveas"):
+            try:
+                body = self.read_json()
+                if self.path == "/api/open":
+                    where = self.workspace.open(body.get("path"))
+                elif self.path == "/api/new":
+                    where = self.workspace.create(body.get("name"))
+                else:
+                    where = self.workspace.create(body.get("name"), body.get("project"))
+            except (ws.WorkspaceError, ValueError, AttributeError, OSError) as e:
+                return self.send_json({"ok": False, "error": str(e)}, 400)
+            return self.send_json({"ok": True, "path": where})
         if self.path == "/api/run":
             rom = self.rom_path()
             if not os.path.isfile(rom):
@@ -137,6 +170,8 @@ def main():
     ap = argparse.ArgumentParser(description="NES Studio editor")
     ap.add_argument("project", nargs="?", default=os.path.join(ROOT, "projects", "demo"))
     ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--projects", default=os.path.join(ROOT, "projects"),
+                    help="folder where new projects go (default: projects/ in NES Studio)")
     args = ap.parse_args()
     project_dir = os.path.abspath(args.project)
     os.makedirs(project_dir, exist_ok=True)
@@ -144,7 +179,7 @@ def main():
         proj.save(proj.default_project(os.path.basename(project_dir)),
                   os.path.join(project_dir, "project.json"))
         print("created a new project in", project_dir)
-    Handler.project_dir = project_dir
+    Handler.workspace = ws.Workspace(args.projects, project_dir, RECENT_FILE)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     print(f"NES Studio: http://127.0.0.1:{args.port}/  (project: {project_dir})")
     try:

@@ -8,6 +8,7 @@
 <body>
 <header>
   <strong>NES Studio</strong>
+  <button id="projects" title="Open, make or copy a project">Project &#9662;</button>
   <span id="projname"></span>
   <span class="seg"><button id="viewmap" class="on">Map</button><button id="viewmusic">Music</button></span>
   <button id="save">Save</button>
@@ -96,10 +97,14 @@
       Enter is Start &middot; Shift is Select</p>
   </div>
 </div>
+<div id="projectbox" class="modal" hidden>
+  <div class="modalwin" id="projectpanel"></div>
+</div>
 <script src="emu.js"></script>
 <script src="blocks.js"></script>
 <script src="music.js"></script>
 <script src="player.js"></script>
+<script src="projects.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

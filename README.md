@@ -27,7 +27,16 @@ Open http://127.0.0.1:8765/ and edit. **&#9654; Play** saves, builds and
 runs the game right in the editor (arrows or WASD move, X or K is A, Z or J
 is B, Enter is Start, Shift is Select, Esc closes). **Build ROM** saves and
 builds `projects/demo/build/game.nes`; **Run in FCEUX** opens it there.
-Point the server at a new folder to start a new project.
+
+**Projects:** each project is a folder with one `project.json` in it.
+**Save** (or Ctrl+S) writes it. The **Project** menu opens another project
+(from the list, or by typing any folder), makes a new one, or saves a copy
+under a new name (**Save as**), without restarting the server. New projects
+go in `projects/` here; start the server with `--projects FOLDER` to use
+another folder. Recently opened projects are remembered in
+`~/.config/nes-studio/recent.json`. You can also open a project straight
+away by naming its folder: `python3 editor/server.py ~/Documents/my-game`
+(a folder that doesn't exist yet gets a starter project).
 
 Build from the command line:
 
@@ -65,6 +74,8 @@ fceux --loadlua tests/boot_test.lua projects/demo/build/game.nes
 | Path | What it is |
 | --- | --- |
 | `editor/server.py` | Local server: serves the editor, saves the project, runs builds |
+| `tools/workspace.py` | Which project is open, listing projects, recents, new and Save as |
+| `editor/static/projects.js` | The Project window (open, new, save as) |
 | `editor/static/` | The editor page (tiles, palettes, scene, sprites) |
 | `tools/project.py` | Project file format, validation, the default project |
 | `tools/build.py` | project.json -> CHR, palettes, scene data -> ca65/ld65 -> ROM |

@@ -774,6 +774,7 @@ function wire() {
   $("build").onclick = buildRom;
   $("run").onclick = runRom;
   wirePlayer();
+  wireProjects();
   window.onbeforeunload = () => (dirty ? "You have unsaved changes." : undefined);
   window.onkeydown = (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save(); }
@@ -819,6 +820,7 @@ async function init() {
   P = await r.json();
   if (!r.ok) { showLog(P.error, true); setStatus("can't open the project"); return; }
   $("projname").textContent = P.name;
+  fetch("/api/projects").then((r) => r.json()).then((info) => { $("projname").title = info.current; });
   $("mapper").value = P.mapper;
   document.title = `${P.name} - NES Studio`;
   $("modehint").textContent = MODE_HINTS[ui.mode];
