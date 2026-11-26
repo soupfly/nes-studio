@@ -773,6 +773,7 @@ function wire() {
   $("save").onclick = save;
   $("build").onclick = buildRom;
   $("run").onclick = runRom;
+  wirePlayer();
   window.onbeforeunload = () => (dirty ? "You have unsaved changes." : undefined);
   window.onkeydown = (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save(); }

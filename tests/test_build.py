@@ -249,6 +249,18 @@ class EncodeTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("ca65") and shutil.which("ld65"), "cc65 not installed")
 class RomTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_demo_plays_in_editor_emulator(self):
+        """The editor's emulator walks through the demo on both cartridges."""
+        import subprocess
+        for mapper in ("nrom", "uxrom"):
+            with tempfile.TemporaryDirectory() as d:
+                project.save(project.default_project(), os.path.join(d, "project.json"))
+                rom, _ = build.build(d, mapper=mapper)
+                r = subprocess.run(["node", os.path.join(ROOT, "tests", "emu_test.js"), rom],
+                                   capture_output=True, text=True, timeout=120)
+            self.assertEqual(r.returncode, 0, f"{mapper}:\n{r.stdout}{r.stderr}")
+
     def test_big_game_switches_to_uxrom(self):
         p = project.default_project()
         house = p["scenes"][1]

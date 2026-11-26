@@ -23,8 +23,10 @@ If you can't use apt, put `ca65` and `ld65` in `toolchain/bin/` instead.
 python3 editor/server.py projects/demo
 ```
 
-Open http://127.0.0.1:8765/ and edit. **Build ROM** saves and builds
-`projects/demo/build/game.nes`; **Run in emulator** opens it in FCEUX.
+Open http://127.0.0.1:8765/ and edit. **&#9654; Play** saves, builds and
+runs the game right in the editor (arrows or WASD move, X or K is A, Z or J
+is B, Enter is Start, Shift is Select, Esc closes). **Build ROM** saves and
+builds `projects/demo/build/game.nes`; **Run in FCEUX** opens it there.
 Point the server at a new folder to start a new project.
 
 Build from the command line:
@@ -33,10 +35,17 @@ Build from the command line:
 python3 tools/build.py projects/demo
 ```
 
-Run the tests:
+Run the tests (the editor-emulator walkthrough needs Node, and is skipped
+without it):
 
 ```bash
 python3 -m unittest discover tests
+```
+
+Walk through a built ROM in the editor's own emulator, headless:
+
+```bash
+node tests/emu_test.js projects/demo/build/game.nes
 ```
 
 Play through the demo ROM in FCEUX: check the music's first notes, walk
@@ -64,6 +73,8 @@ fceux --loadlua tests/boot_test.lua projects/demo/build/game.nes
 | `tools/music.py` | Songs: checking them and encoding them for the engine's player |
 | `engine/uxrom.cfg` | ld65 memory map for UxROM (128 KB, banked) |
 | `editor/static/music.js` | The music tracker and its browser preview |
+| `editor/static/emu.js` | The built-in NES emulator (also runs in Node) |
+| `editor/static/player.js` | The Play window: picture, keys and sound |
 | `editor/static/blocks.js` | The drag-and-drop block editor |
 | `engine/main.s` | The NES runtime (6502 assembly): movement, scenes, scripts, text, music |
 | `engine/nrom.cfg` | ld65 memory map for NROM-256 (32 KB PRG + 8 KB CHR) |
@@ -136,6 +147,17 @@ The **Cartridge** menu picks the hardware the ROM is built for:
 Both work in any emulator and on common flash carts. Because a scene's
 script lives in that scene's bank, a **Go to scene** block ends its script.
 
+## The built-in player
+
+`editor/static/emu.js` is a small NES emulator written for previewing: the
+6502 CPU (official opcodes), the PPU's background and sprites (including the
+8-sprites-per-line limit, so flicker problems show up), the controller,
+NROM and UxROM, and the sound registers, which drive Web Audio voices in
+the editor. It draws a whole frame at a time, which suits games that only
+touch the PPU during vblank, as NES Studio's engine does; for exact timing
+check in FCEUX or on hardware. It also runs in Node, where
+`tests/emu_test.js` plays through the demo the same way the FCEUX test does.
+
 ## Hardware limits the editor follows
 
 - 192 background tiles (tiles 192-255 hold the text-box font) and 256 sprite
@@ -174,4 +196,7 @@ walls as in most top-down games. **Show solid** marks walls on the scene.
 4. **Done:** event blocks (show text, flags, if, go to scene, wait) on
    actors and triggers.
 5. **Done:** UxROM cartridges for bigger games; songs with a tracker editor.
-6. In-browser emulator preview.
+6. **Done:** play the game inside the editor.
+
+Ideas for later: scrolling scenes bigger than one screen, sound effects,
+sprite flicker handling, a platformer scene type, and an undo button.

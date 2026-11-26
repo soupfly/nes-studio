@@ -13,7 +13,8 @@
   <button id="save">Save</button>
   <button id="build">Build ROM</button>
   <a id="download" href="/api/rom">Download .nes</a>
-  <button id="run">Run in emulator</button>
+  <button id="play" class="go" title="Build and play the game here">&#9654; Play</button>
+  <button id="run">Run in FCEUX</button>
   <label title="Auto uses NROM while the game fits in 32 KB, then UxROM">Cartridge
     <select id="mapper">
       <option value="auto">Auto</option>
@@ -82,8 +83,23 @@
   </section>
   </div>
 </main>
+<div id="playerbox" hidden>
+  <div class="playerwin">
+    <canvas id="screen" width="256" height="224"></canvas>
+    <div class="row">
+      <button id="pause">Pause</button>
+      <button id="restart">Reset</button>
+      <label><input type="checkbox" id="sound" checked> Sound</label>
+      <button id="closeplayer" class="danger">Close (Esc)</button>
+    </div>
+    <p class="hint">Arrows or WASD move &middot; X or K is A &middot; Z or J is B &middot;
+      Enter is Start &middot; Shift is Select</p>
+  </div>
+</div>
+<script src="emu.js"></script>
 <script src="blocks.js"></script>
 <script src="music.js"></script>
+<script src="player.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

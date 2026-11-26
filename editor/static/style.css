@@ -83,3 +83,11 @@ header label { color: #9aa3b2; }
 #musicview .tracker { width: 560px; }
 .hint.warn { color: #ffb74d; }
 .chip-playSong, .chip-stopMusic, .block-playSong > .block-head, .block-stopMusic > .block-head { background: #ff9ec4; }
+button.go { background: #2e9d4f; }
+button.go:hover { background: #38b85e; }
+#playerbox { position: fixed; inset: 0; background: rgba(0,0,0,.7); display: flex; align-items: center; justify-content: center; z-index: 10; }
+#playerbox[hidden] { display: none; }
+.playerwin { background: #2a2d34; border: 1px solid #3a3e47; border-radius: 6px; padding: 12px; }
+#screen { width: 512px; height: 448px; border: 0; }
+header { flex-wrap: wrap; }
+header button, header a, header label { white-space: nowrap; }
