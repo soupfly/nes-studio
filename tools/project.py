@@ -1,45 +1,61 @@
-"""Project file format for NES Studio (project.json, format 2).
+"""Project file format for NES Studio (project.json, format 3).
 
 A project is one JSON file:
 
   {
-    "format": 2,
+    "format": 3,
     "name": "Demo",
     "palettes": {
       "bg":     [[c0, c1, c2, c3], x4],   NES colour numbers 0x00-0x3F;
-      "sprite": [[c0, c1, c2, c3], x4]    c0 of bg[0] is the shared backdrop
-    },
+      "sprite": [[c0, c1, c2, c3], x4]    c0 of bg[0] is the shared backdrop.
+    },                                    BG palette 3 also colours text boxes.
     "tiles": {
-      "bg":     [tile, ...],   up to 256 tiles, each 8 strings of 8 digits 0-3
-      "sprite": [tile, ...]
+      "bg":     [tile, ...],   up to 192 tiles (the last 64 hold the font),
+      "sprite": [tile, ...]    up to 256; each tile is 8 strings of 8 digits 0-3
     },
-    "solid": [BG tile numbers the player can't walk into],
-    "scene": {
-      "name": "Start",
-      "map":   30 rows x 32 BG tile numbers,
-      "attrs": 15 rows x 16 BG palette numbers (one per 16x16 area),
-      "sprites": [{"x", "y", "tile", "palette", "flipH", "flipV"}, ...],
-      "player":  {"x", "y", "tile", "palette"}
-    }
+    "solid":  [BG tile numbers the player can't walk into],
+    "player": {"tile": first tile of the walk sheet, "palette"},
+    "start":  {"scene": scene number, "x", "y"},
+    "scenes": [
+      {
+        "name":    "Garden",
+        "map":     30 rows x 32 BG tile numbers,
+        "attrs":   15 rows x 16 BG palette numbers (one per 16x16 area),
+        "sprites": [{"x", "y", "tile", "palette", "flipH", "flipV"}, ...],
+        "actors":  [{"x", "y", "tile", "palette", "text"}, ...],
+        "exits":   [{"x", "y", "w", "h", "to", "toX", "toY"}, ...]
+      }
+    ]
   }
 
-The player is 16x16. "tile" is the first sprite tile of its sheet: 6 frames,
-each 2x2 tiles, side by side in the 16-wide tile grid:
+The player is 16x16. Its walk sheet has 6 frames, each 2x2 tiles, side by
+side in the 16-wide tile grid: down 1, down 2, up 1, up 2, side 1, side 2
+(side faces right), so it covers tiles tile..tile+11 and tile+16..tile+27.
 
-  down 1, down 2, up 1, up 2, side 1, side 2   (side faces right)
+Actors are 16x16 too (tiles tile, tile+1, tile+16, tile+17), are solid, and
+show their text when the player faces them and presses A.
 
-so the sheet covers tiles tile..tile+11 and tile+16..tile+27.
-Format 1 files (no "solid", 8x8 player) are upgraded when loaded.
+Exits are rectangles in tiles (x, y, w, h). When the middle of the player's
+feet enters one, scene "to" loads with the player at pixel (toX, toY).
+
+Older formats are upgraded when loaded.
 """
 
 import json
 import re
 
-FORMAT = 2
+import font
+
+FORMAT = 3
 MAP_W, MAP_H = 32, 30
 ATTR_W, ATTR_H = 16, 15
 MAX_TILES = 256
+MAX_BG_TILES = font.FONT_BASE
 MAX_SPRITES = 60          # OAM slots 0-3 belong to the player
+MAX_ACTORS = 8
+MAX_SCENES = 20           # each scene takes a little over 1 KB of PRG-ROM
+MAX_EXITS = 16
+MAX_TEXT = 1000
 SHEET_W = 12              # player sheet width in tiles
 
 BLANK_TILE = ["00000000"] * 8
@@ -62,17 +78,86 @@ def _tile(tile, where):
     return tile
 
 
+def _list(value, where, most):
+    if not isinstance(value, list):
+        raise ProjectError(f"{where}: expected a list")
+    if len(value) > most:
+        raise ProjectError(f"{where}: at most {most}")
+    return value
+
+
 def upgrade(p):
     """Bring an older project up to the current format, in place."""
-    if isinstance(p, dict) and p.get("format") == 1:
+    if not isinstance(p, dict):
+        return p
+    if p.get("format") == 1:
         p["solid"] = []
         p["format"] = 2
+    if p.get("format") == 2:
+        scene = p.pop("scene")
+        pl = scene.pop("player")
+        p["player"] = {"tile": pl["tile"], "palette": pl["palette"]}
+        p["start"] = {"scene": 0, "x": pl["x"], "y": pl["y"]}
+        scene.setdefault("name", "Start")
+        scene["actors"] = []
+        scene["exits"] = []
+        p["scenes"] = [scene]
+        p["format"] = 3
     return p
 
 
 def player_sheet_tiles(base):
     """Sprite tile numbers used by a player sheet starting at base."""
     return [base + row * 16 + i for row in (0, 1) for i in range(SHEET_W)]
+
+
+def _player_pos(x, y, where):
+    _int(x, 0, 240, where + ".x")
+    _int(y, 8, 223, where + ".y")
+
+
+def _validate_scene(s, i, scene_count):
+    w = f"scenes[{i}]"
+    if not isinstance(s.get("name"), str):
+        raise ProjectError(f"{w}.name: expected text")
+    if len(s["map"]) != MAP_H or any(len(r) != MAP_W for r in s["map"]):
+        raise ProjectError(f"{w}.map must be {MAP_H} rows of {MAP_W}")
+    for y, row in enumerate(s["map"]):
+        for x, t in enumerate(row):
+            _int(t, 0, MAX_BG_TILES - 1, f"{w}.map[{y}][{x}]")
+    if len(s["attrs"]) != ATTR_H or any(len(r) != ATTR_W for r in s["attrs"]):
+        raise ProjectError(f"{w}.attrs must be {ATTR_H} rows of {ATTR_W}")
+    for y, row in enumerate(s["attrs"]):
+        for x, a in enumerate(row):
+            _int(a, 0, 3, f"{w}.attrs[{y}][{x}]")
+
+    actors = _list(s.get("actors"), f"{w}.actors", MAX_ACTORS)
+    sprites = _list(s.get("sprites"), f"{w}.sprites", MAX_SPRITES)
+    if len(sprites) + 4 * len(actors) > MAX_SPRITES:
+        raise ProjectError(f"{w}: too many sprites ({len(sprites)} sprites + 4 per actor "
+                           f"x {len(actors)} actors is over {MAX_SPRITES})")
+    for j, spr in enumerate(sprites):
+        _int(spr["x"], 0, 255, f"{w}.sprites[{j}].x")
+        _int(spr["y"], 0, 239, f"{w}.sprites[{j}].y")
+        _int(spr["tile"], 0, MAX_TILES - 1, f"{w}.sprites[{j}].tile")
+        _int(spr["palette"], 0, 3, f"{w}.sprites[{j}].palette")
+    for j, a in enumerate(actors):
+        aw = f"{w}.actors[{j}]"
+        _player_pos(a["x"], a["y"], aw)
+        _int(a["tile"], 0, MAX_TILES - 1, aw + ".tile")
+        if a["tile"] % 16 == 15 or a["tile"] + 17 >= MAX_TILES:
+            raise ProjectError(f"{aw}.tile: a 16x16 actor needs tiles t, t+1, t+16, t+17")
+        _int(a["palette"], 0, 3, aw + ".palette")
+        if not isinstance(a.get("text"), str) or len(a["text"]) > MAX_TEXT:
+            raise ProjectError(f"{aw}.text: expected text up to {MAX_TEXT} characters")
+    for j, e in enumerate(_list(s.get("exits"), f"{w}.exits", MAX_EXITS)):
+        ew = f"{w}.exits[{j}]"
+        _int(e["x"], 0, MAP_W - 1, ew + ".x")
+        _int(e["y"], 0, MAP_H - 1, ew + ".y")
+        _int(e["w"], 1, MAP_W - e["x"], ew + ".w")
+        _int(e["h"], 1, MAP_H - e["y"], ew + ".h")
+        _int(e["to"], 0, scene_count - 1, ew + ".to")
+        _player_pos(e["toX"], e["toY"], ew + ".to")
 
 
 def validate(p):
@@ -88,44 +173,30 @@ def validate(p):
         for i, pal in enumerate(pals):
             for j, c in enumerate(pal):
                 _int(c, 0, 0x3F, f"palettes.{bank}[{i}][{j}]")
-        tiles = p["tiles"][bank]
-        if len(tiles) > MAX_TILES:
-            raise ProjectError(f"tiles.{bank}: at most {MAX_TILES} tiles")
-        for i, t in enumerate(tiles):
+        most = MAX_BG_TILES if bank == "bg" else MAX_TILES
+        for i, t in enumerate(_list(p["tiles"][bank], f"tiles.{bank}", most)):
             _tile(t, f"tiles.{bank}[{i}]")
 
-    if not isinstance(p.get("solid"), list):
-        raise ProjectError("solid: expected a list of BG tile numbers")
-    for i, t in enumerate(p["solid"]):
-        _int(t, 0, MAX_TILES - 1, f"solid[{i}]")
+    for i, t in enumerate(_list(p.get("solid"), "solid", MAX_BG_TILES)):
+        _int(t, 0, MAX_BG_TILES - 1, f"solid[{i}]")
 
-    s = p["scene"]
-    if len(s["map"]) != MAP_H or any(len(r) != MAP_W for r in s["map"]):
-        raise ProjectError(f"scene.map must be {MAP_H} rows of {MAP_W}")
-    for y, row in enumerate(s["map"]):
-        for x, t in enumerate(row):
-            _int(t, 0, MAX_TILES - 1, f"scene.map[{y}][{x}]")
-    if len(s["attrs"]) != ATTR_H or any(len(r) != ATTR_W for r in s["attrs"]):
-        raise ProjectError(f"scene.attrs must be {ATTR_H} rows of {ATTR_W}")
-    for y, row in enumerate(s["attrs"]):
-        for x, a in enumerate(row):
-            _int(a, 0, 3, f"scene.attrs[{y}][{x}]")
-    if len(s["sprites"]) > MAX_SPRITES:
-        raise ProjectError(f"scene.sprites: at most {MAX_SPRITES}")
-    for i, spr in enumerate(s["sprites"] + [s["player"]]):
-        where = f"scene.sprites[{i}]" if i < len(s["sprites"]) else "scene.player"
-        _int(spr["x"], 0, 255, where + ".x")
-        _int(spr["y"], 0, 239, where + ".y")
-        _int(spr["tile"], 0, MAX_TILES - 1, where + ".tile")
-        _int(spr["palette"], 0, 3, where + ".palette")
-    base = s["player"]["tile"]
+    pl = p["player"]
+    _int(pl["palette"], 0, 3, "player.palette")
+    base = _int(pl["tile"], 0, MAX_TILES - 1, "player.tile")
     if base % 16 > 16 - SHEET_W or base + 16 + SHEET_W > MAX_TILES:
         raise ProjectError(
-            f"scene.player.tile: a player sheet is {SHEET_W} tiles wide and 2 rows tall, "
+            f"player.tile: a player sheet is {SHEET_W} tiles wide and 2 rows tall, "
             f"so it must start in columns 0-{16 - SHEET_W} and above the last row")
-    if s["player"]["y"] < 8 or s["player"]["y"] > 223 or s["player"]["x"] > 240:
-        raise ProjectError("scene.player: the 16x16 player must fit on screen "
-                           "(x 0-240, y 8-223)")
+
+    scenes = p["scenes"]
+    if not isinstance(scenes, list) or not 1 <= len(scenes) <= MAX_SCENES:
+        raise ProjectError(f"scenes: need 1-{MAX_SCENES} scenes")
+    for i, s in enumerate(scenes):
+        _validate_scene(s, i, len(scenes))
+
+    st = p["start"]
+    _int(st["scene"], 0, len(scenes) - 1, "start.scene")
+    _player_pos(st["x"], st["y"], "start")
     return p
 
 
@@ -190,8 +261,41 @@ def place_sheet(tiles, base, frames):
     return tiles
 
 
+ELDER = ["0000011111100000", "0000133333310000", "0001333333331000",
+         "0001313333131000", "0001333333331000", "0001133333311000",
+         "0001333333331000", "0000133333310000", "0001122222211000",
+         "0012222222222100", "0013222222223100", "0012222222222100",
+         "0012222222222100", "0012222222222100", "0001222222221000",
+         "0000111111110000"]
+SIGN = ["0000000000000000", "0111111111111110", "1222222222222221",
+        "1211112211121121", "1222222222222221", "1212211121112121",
+        "1222222222222221", "0111111111111110", "0000001221000000",
+        "0000001221000000", "0000001221000000", "0000001221000000",
+        "0000001221000000", "0000001221000000", "0000011221100000",
+        "0000000000000000"]
+
+
+def _blank_scene(name, fill):
+    return {"name": name, "map": [[fill] * MAP_W for _ in range(MAP_H)],
+            "attrs": [[0] * ATTR_W for _ in range(ATTR_H)],
+            "sprites": [], "actors": [], "exits": []}
+
+
+def _walls(scene, door_top, door_bottom):
+    """Brick border 2 tiles wide (4 at top and bottom) with 4-tile door gaps."""
+    for y in range(MAP_H):
+        for x in range(MAP_W):
+            if y < 4 or y >= 26 or x < 2 or x >= 30:
+                door = 14 <= x <= 17 and ((door_top and y < 4) or (door_bottom and y >= 26))
+                scene["map"][y][x] = 5 if door else 2
+    for y in range(ATTR_H):
+        for x in range(ATTR_W):
+            if x in (0, 15) or y in (0, 1, 13, 14):
+                scene["attrs"][y][x] = 1
+
+
 def default_project(name="Demo"):
-    """A small walled garden with a pond, a player and two sprites."""
+    """A walled garden with a pond and a sign, and a house with an elder."""
     bg = [
         list(BLANK_TILE),
         # 1 grass
@@ -206,54 +310,69 @@ def default_project(name="Demo"):
         # 4 flower
         ["11111111", "11131111", "11323111", "11131111",
          "11121111", "11222111", "11121111", "11111111"],
+        # 5 dirt path (brick palette)
+        ["11111111", "11111211", "11111111", "12111111",
+         "11111111", "11112111", "11111111", "11111111"],
+        # 6 wooden floor (brick palette)
+        ["22222222", "22222222", "22222222", "11111111",
+         "22221222", "22221222", "22221222", "11111111"],
     ]
     sprite = place_sheet([], 0, HERO_FRAMES)   # hero: tiles 0-11 and 16-27
     sprite[12] = [                              # 12 heart
         "00000000", "01100110", "12211221", "12222221",
         "12222221", "01222210", "00122100", "00011000"]
-    m = [[1] * MAP_W for _ in range(MAP_H)]
-    for y in range(MAP_H):              # walls line up with 16x16 palette areas
-        for x in range(MAP_W):
-            if y < 4 or y >= 26 or x < 2 or x >= 30:
-                m[y][x] = 2
+    place_sheet(sprite, 32, [ELDER, SIGN])      # elder 32, sign 34
+
+    garden = _blank_scene("Garden", 1)
+    _walls(garden, door_top=True, door_bottom=False)
     for y in range(18, 24):
         for x in range(20, 28):
-            m[y][x] = 3
+            garden["map"][y][x] = 3
     for x, y in ((6, 6), (9, 8), (12, 20), (24, 9), (15, 13)):
-        m[y][x] = 4
-    attrs = [[0] * ATTR_W for _ in range(ATTR_H)]
-    for y in range(ATTR_H):
-        for x in range(ATTR_W):
-            if x in (0, 15) or y in (0, 1, 13, 14):
-                attrs[y][x] = 1
+        garden["map"][y][x] = 4
     for y in range(9, 12):
         for x in range(10, 14):
-            attrs[y][x] = 2
+            garden["attrs"][y][x] = 2
+    garden["sprites"] = [
+        {"x": 64, "y": 96, "tile": 12, "palette": 1, "flipH": False, "flipV": False},
+        {"x": 200, "y": 64, "tile": 12, "palette": 1, "flipH": False, "flipV": False},
+    ]
+    garden["actors"] = [{
+        "x": 72, "y": 40, "tile": 34, "palette": 3,
+        "text": "THE GARDEN\n\nThe house is through the gap in the north wall. "
+                "Please do not swim in the pond!",
+    }]
+    garden["exits"] = [{"x": 14, "y": 2, "w": 4, "h": 2, "to": 1, "toX": 120, "toY": 180}]
+
+    house = _blank_scene("House", 6)
+    _walls(house, door_top=False, door_bottom=True)
+    house["attrs"] = [[1] * ATTR_W for _ in range(ATTR_H)]
+    house["actors"] = [{
+        "x": 120, "y": 96, "tile": 32, "palette": 2,
+        "text": "Ah, a visitor! Not many people find their way in here.\n\n"
+                "This house is made with NES Studio. Press A to talk to people "
+                "and walk through gaps in the walls to change scene.",
+    }]
+    house["exits"] = [{"x": 14, "y": 26, "w": 4, "h": 2, "to": 0, "toX": 120, "toY": 40}]
+
     return {
         "format": FORMAT,
         "name": name,
         "palettes": {
             "bg": [[0x0F, 0x1A, 0x2A, 0x38],     # grass, flowers
-                   [0x0F, 0x07, 0x17, 0x27],     # brick
+                   [0x0F, 0x07, 0x17, 0x27],     # brick, path, floor
                    [0x0F, 0x11, 0x21, 0x31],     # water
-                   [0x0F, 0x00, 0x10, 0x30]],
+                   [0x0F, 0x00, 0x10, 0x30]],    # text boxes
             "sprite": [[0x0F, 0x0F, 0x12, 0x37],  # hero (blue tunic)
                        [0x0F, 0x0F, 0x16, 0x26],  # heart
-                       [0x0F, 0x0F, 0x12, 0x32],
-                       [0x0F, 0x0F, 0x00, 0x30]],
+                       [0x0F, 0x0F, 0x14, 0x37],  # elder
+                       [0x0F, 0x0F, 0x17, 0x27]],  # sign
         },
         "tiles": {"bg": bg, "sprite": sprite},
         "solid": [2, 3],                        # brick and water
-        "scene": {
-            "name": "Start",
-            "map": m,
-            "attrs": attrs,
-            "sprites": [
-                {"x": 64, "y": 96, "tile": 12, "palette": 1, "flipH": False, "flipV": False},
-                {"x": 200, "y": 64, "tile": 12, "palette": 1, "flipH": False, "flipV": False},
-            ],
-            "player": {"x": 120, "y": 112, "tile": 0, "palette": 0},
-        },
+        "player": {"tile": 0, "palette": 0},
+        "start": {"scene": 0, "x": 120, "y": 112},
+        "scenes": [garden, house],
     }
 
 

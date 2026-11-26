@@ -7,6 +7,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import build  # noqa: E402
+import font  # noqa: E402
 import project  # noqa: E402
 
 
@@ -22,15 +23,17 @@ class EncodeTests(unittest.TestCase):
         p = project.validate(project.default_project())
         self.assertEqual(len(build.encode_chr(p)), 8192)
         self.assertEqual(len(build.encode_palette(p)), 32)
-        self.assertEqual(len(build.encode_nametable(p)), 1024)
-        self.assertEqual(len(build.encode_sprites(p)), 1 + 4 * len(p["scene"]["sprites"]))
+        garden = p["scenes"][0]
+        self.assertEqual(len(build.encode_nametable(garden)), 1024)
+        self.assertEqual(len(build.encode_sprites(garden)), 1 + 4 * len(garden["sprites"]))
+        self.assertEqual(len(build.encode_exits(garden)), 1 + 7 * len(garden["exits"]))
 
     def test_attribute_packing(self):
-        p = project.default_project()
-        p["scene"]["attrs"] = [[0] * 16 for _ in range(15)]
-        p["scene"]["attrs"][0][1] = 1      # top-right of first 32x32 block
-        p["scene"]["attrs"][1][0] = 2      # bottom-left
-        nt = build.encode_nametable(p)
+        scene = project.default_project()["scenes"][0]
+        scene["attrs"] = [[0] * 16 for _ in range(15)]
+        scene["attrs"][0][1] = 1      # top-right of first 32x32 block
+        scene["attrs"][1][0] = 2      # bottom-left
+        nt = build.encode_nametable(scene)
         self.assertEqual(nt[960], (1 << 2) | (2 << 4))
 
     def test_save_round_trip(self):
@@ -48,35 +51,83 @@ class EncodeTests(unittest.TestCase):
 
     def test_player_blocked(self):
         p = project.default_project()
-        self.assertFalse(build.player_blocked(p))
-        p["scene"]["player"].update(x=0, y=8)          # inside the top-left wall
-        self.assertTrue(build.player_blocked(p))
+        garden = p["scenes"][0]
+        self.assertFalse(build.player_blocked(p, garden, 120, 112))
+        self.assertTrue(build.player_blocked(p, garden, 0, 8))      # in the top-left wall
+        sign = garden["actors"][0]
+        self.assertTrue(build.player_blocked(p, garden, sign["x"], sign["y"]))
+        self.assertEqual(build.warnings(p), [])
+
+    def test_warns_about_bad_exits_and_text(self):
+        p = project.default_project()
+        p["scenes"][0]["exits"][0].update(toX=0, toY=8)                # into a wall
+        p["scenes"][1]["exits"][0].update(toX=120, toY=8)              # onto the garden exit
+        p["scenes"][0]["actors"][0]["text"] = "Hi; there"
+        w = "\n".join(build.warnings(p))
+        self.assertIn("solid tile or actor in 'House'", w)
+        self.assertIn("inside another exit in 'Garden'", w)
+        self.assertIn("no font tiles for ;", w)
+
+    def test_text_wrap_and_pages(self):
+        pages = font.wrap("one two three\n\n" + "word " * 30)
+        self.assertEqual(pages[0], ["ONE TWO THREE"])
+        self.assertTrue(all(len(line) <= font.LINE_CHARS for pg in pages for line in pg))
+        self.assertTrue(all(len(pg) <= font.PAGE_LINES for pg in pages))
+        data = font.encode_text("Hi!")
+        self.assertEqual(data[0], 1)
+        self.assertEqual(len(data), 1 + font.PAGE_LINES * font.LINE_CHARS)
+        self.assertEqual(data[1:4], bytes([font.TILE["H"], font.TILE["I"], font.TILE["!"]]))
+
+    def test_font_tiles_fill_reserved_range(self):
+        tiles = font.font_tiles()
+        self.assertTrue(all(project.MAX_BG_TILES <= t <= 255 for t in tiles))
+        chr_data = build.encode_chr(project.default_project())
+        a = font.TILE["A"]
+        self.assertNotEqual(chr_data[a * 16:a * 16 + 16], bytes(16))
 
     def test_player_sheet_in_chr(self):
         p = project.default_project()
         chr_data = build.encode_chr(p)
-        base = 4096 + p["scene"]["player"]["tile"] * 16
-        for t in project.player_sheet_tiles(p["scene"]["player"]["tile"]):
+        base = 4096 + p["player"]["tile"] * 16
+        for t in project.player_sheet_tiles(p["player"]["tile"]):
             self.assertNotEqual(chr_data[4096 + t * 16:4096 + t * 16 + 16], bytes(16), t)
         self.assertEqual(chr_data[base:base + 16], build.encode_tile(p["tiles"]["sprite"][0]))
 
     def test_rejects_sheet_off_the_grid(self):
         p = project.default_project()
-        p["scene"]["player"]["tile"] = 5               # 5 + 12 tiles runs past column 15
+        p["player"]["tile"] = 5                        # 5 + 12 tiles runs past column 15
         with self.assertRaises(project.ProjectError):
             project.validate(p)
 
     def test_upgrades_format_1(self):
         p = project.default_project()
-        del p["solid"]
-        p["format"] = 1
+        scene = p["scenes"][0]
+        v1 = {"format": 1, "name": "Old", "palettes": p["palettes"], "tiles": p["tiles"],
+              "scene": {"map": scene["map"], "attrs": scene["attrs"], "sprites": [],
+                        "player": {"x": 100, "y": 90, "tile": 0, "palette": 2}}}
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "project.json")
             with open(path, "w") as f:
-                f.write(project.dumps(p))
+                f.write(project.dumps(v1))
             q = project.load(path)
-        self.assertEqual(q["format"], 2)
+        self.assertEqual(q["format"], 3)
         self.assertEqual(q["solid"], [])
+        self.assertEqual(q["start"], {"scene": 0, "x": 100, "y": 90})
+        self.assertEqual(q["player"], {"tile": 0, "palette": 2})
+        self.assertEqual(len(q["scenes"]), 1)
+        self.assertEqual(q["scenes"][0]["exits"], [])
+
+    def test_rejects_exit_to_missing_scene(self):
+        p = project.default_project()
+        p["scenes"][0]["exits"][0]["to"] = 5
+        with self.assertRaises(project.ProjectError):
+            project.validate(p)
+
+    def test_rejects_map_using_font_tiles(self):
+        p = project.default_project()
+        p["scenes"][0]["map"][5][5] = font.FONT_BASE
+        with self.assertRaises(project.ProjectError):
+            project.validate(p)
 
     def test_rejects_bad_tile(self):
         p = project.default_project()

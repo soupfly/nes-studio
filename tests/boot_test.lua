@@ -1,8 +1,9 @@
--- FCEUX boot test for the demo project:
+-- FCEUX walkthrough of the demo project:
 --   fceux --loadlua tests/boot_test.lua projects/demo/build/game.nes
--- Writes boot_test.txt (PASS/FAIL lines) and boot_test.png, then exits.
--- Zero page: $00 nmi_count, $02 player_x, $03 player_y, $04 facing.
--- OAM is at $0200; the player is slots 0-3.
+-- Writes boot_test.txt (PASS/FAIL lines), boot_test.png (the end) and
+-- boot_test_text.png (the elder's text box), then exits.
+-- Zero page: $00 nmi_count, $02 player_x, $03 player_y, $04 facing,
+-- $05 scene, $06 text box open. OAM is at $0200; the player is slots 0-3.
 local out = os.getenv("BOOT_TEST_OUT") or "boot_test"
 local results, all_ok = {}, true
 
@@ -18,33 +19,68 @@ local function hold(buttons, frames)
   end
 end
 
-local function rd(a) return memory.readbyte(a) end
+local function press_a()
+  hold({ A = true }, 2)
+  hold({}, 20)
+end
 
+local function rd(a) return memory.readbyte(a) end
+local function pos() return string.format("scene %d x %d y %d", rd(0x05), rd(0x02), rd(0x03)) end
+
+emu.speedmode("maximum")
 hold({}, 30)
 local n0 = rd(0x00)
 hold({}, 10)
 check("frames run", rd(0x00) ~= n0, string.format("nmi %d -> %d", n0, rd(0x00)))
+check("starts in the garden", rd(0x05) == 0 and rd(0x02) == 120 and rd(0x03) == 112, pos())
 
-local x0 = rd(0x02)
+-- north through the gap in the wall, into the house, up to the elder
+hold({ up = true }, 200)
+check("gap leads into the house", rd(0x05) == 1, pos())
+check("elder blocks the way", rd(0x02) == 120 and rd(0x03) == 104, pos() .. ", want x 120 y 104")
+
+-- talk: the box opens and shows the first page
+hold({ A = true }, 2)
+hold({}, 25)
+local row22 = 0x2000 + 22 * 32
+check("A opens a text box", rd(0x06) ~= 0, "in_text " .. rd(0x06))
+check("text box shows the text", ppu.readbyte(row22 + 2) == 0xC1 and ppu.readbyte(row22 + 3) == 0xC8,
+      string.format("row 22 starts %02X %02X, want C1 C8 (AH)", ppu.readbyte(row22 + 2), ppu.readbyte(row22 + 3)))
+check("player can't move while reading", (function()
+  local y = rd(0x03); hold({ down = true }, 10); return rd(0x03) == y end)(), pos())
+gui.savescreenshotas(out .. "_text.png")
+emu.frameadvance()
+
+press_a()                                  -- page 2
+press_a()                                  -- page 3
+check("text box still open before the last page", rd(0x06) ~= 0, "in_text " .. rd(0x06))
+press_a()                                  -- close
+check("last A closes the box", rd(0x06) == 0, "in_text " .. rd(0x06))
+check("scene is put back", ppu.readbyte(row22 + 2) == 6, string.format("row 22 col 2 tile %d, want 6", ppu.readbyte(row22 + 2)))
+
+-- back out through the door in the south wall
+hold({ down = true }, 100)
+check("door leads back to the garden", rd(0x05) == 0 and rd(0x03) >= 40 and rd(0x03) < 60, pos())
+hold({}, 2)
+
+-- collision in the garden
 hold({ right = true }, 160)          -- right wall starts at x = 240
-check("walks right and stops at the wall", rd(0x02) == 227,
-      string.format("x %d -> %d, want 227", x0, rd(0x02)))
+check("walks right and stops at the wall", rd(0x02) == 227, pos() .. ", want x 227")
 check("faces right", rd(0x04) == 2, "facing " .. rd(0x04))
-
 hold({}, 2)
 check("standing frame shows side tile", rd(0x0201) == 8, "tile " .. rd(0x0201))
 
-hold({ down = true }, 120)           -- bottom wall starts at y = 208
-check("walks down and stops at the wall", rd(0x03) == 192, "y " .. rd(0x03))
+hold({ down = true }, 200)           -- bottom wall starts at y = 208
+check("walks down and stops at the wall", rd(0x03) == 192, pos())
 
 hold({ up = true }, 20)              -- feet now level with the pond
 hold({ left = true }, 4)
 check("left mirrors the sprite", rd(0x04) == 3 and math.floor(rd(0x0202) / 64) % 2 == 1,
       string.format("facing %d attr %02X", rd(0x04), rd(0x0202)))
-
 hold({ left = true }, 120)           -- pond spans x 160-223, y 144-191
-check("pond blocks the way", rd(0x02) == 221, "x " .. rd(0x02) .. ", want 221")
+check("pond blocks the way", rd(0x02) == 221, pos() .. ", want x 221")
 
+emu.speedmode("normal")
 gui.savescreenshotas(out .. ".png")
 emu.frameadvance()
 

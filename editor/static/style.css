@@ -24,3 +24,12 @@ canvas { image-rendering: pixelated; background: #000; display: block; border: 1
 #nespicker div:hover { outline: 1px solid #fff; }
 #log { background: #121317; border: 1px solid #3a3e47; padding: 8px; max-width: 512px; min-height: 3em; max-height: 220px; overflow: auto; white-space: pre-wrap; font-size: 12px; }
 #log.err { border-color: #e57373; }
+button.danger { background: #8e2b2b; }
+button.danger:hover { background: #b33a3a; }
+select { background: #2a2d34; color: #e6e6e6; border: 1px solid #3a3e47; border-radius: 4px; padding: 4px; font: inherit; }
+#scenebar #picking { color: #ffeb3b; }
+#inspector { max-width: 512px; }
+#inspector:empty { display: none; }
+#inspector { background: #24272e; border: 1px solid #3a3e47; border-radius: 4px; padding: 8px 10px; margin: 8px 0; }
+label.block { display: block; margin-top: 6px; }
+textarea { width: 100%; background: #121317; color: #e6e6e6; border: 1px solid #3a3e47; border-radius: 4px; padding: 6px; font: 13px/1.4 monospace; text-transform: uppercase; }

@@ -78,7 +78,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?", 1)[0]
         if path == "/api/project":
-            return self.send_file(self.project_path(), "application/json")
+            try:   # loading upgrades older project formats
+                return self.send_json(proj.load(self.project_path()))
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                return self.send_json({"error": f"can't open project.json: {e}"}, 500)
         if path == "/api/rom":
             name = os.path.basename(os.path.normpath(self.project_dir)) + ".nes"
             return self.send_file(self.rom_path(), "application/x-nes-rom", name)

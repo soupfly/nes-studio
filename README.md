@@ -39,9 +39,10 @@ Run the tests:
 python3 -m unittest discover tests
 ```
 
-Boot the demo ROM in FCEUX and walk the player into the walls and pond to
-check collision (writes `boot_test.txt` with PASS/FAIL lines and
-`boot_test.png`):
+Play through the demo ROM in FCEUX: walk into the house, read the elder's
+text, walk back out, and bump into the walls and pond (writes
+`boot_test.txt` with PASS/FAIL lines, `boot_test.png` and
+`boot_test_text.png`):
 
 ```bash
 fceux --loadlua tests/boot_test.lua projects/demo/build/game.nes
@@ -54,19 +55,39 @@ fceux --loadlua tests/boot_test.lua projects/demo/build/game.nes
 | `editor/server.py` | Local server: serves the editor, saves the project, runs builds |
 | `editor/static/` | The editor page (tiles, palettes, scene, sprites) |
 | `tools/project.py` | Project file format, validation, the default project |
-| `tools/build.py` | project.json -> CHR/palette/nametable/sprite data -> ca65/ld65 -> ROM |
+| `tools/build.py` | project.json -> CHR, palettes, scene data -> ca65/ld65 -> ROM |
+| `tools/font.py` | Built-in text-box font, word wrapping, text encoding |
 | `engine/main.s` | The NES runtime (6502 assembly) |
 | `engine/nrom.cfg` | ld65 memory map for NROM-256 (32 KB PRG + 8 KB CHR) |
 | `projects/demo/` | Example project |
 
+## Scenes, actors and exits
+
+- **Scenes:** pick one from the scene bar above the map, or add, rename and
+  delete them there. **Player start** sets which scene the game begins in.
+- **Actors** are 16x16 characters or objects (tiles t, t+1, t+16, t+17 of
+  the sprite tiles). Select one to write what they say. The player can't walk
+  through them; facing one and pressing **A** opens a text box at the bottom of
+  the screen. Text is word-wrapped, 3 lines of 28 capitals per page; a blank
+  line starts a new page and **A** turns pages.
+- **Exits** are rectangles of tiles. Select one to choose the scene it leads
+  to and **Pick arrival spot** to click where the player appears. The exit
+  fires when the middle of the player's feet enters it (top-edge exits need
+  to reach down to tile row 2, since the player can't go above y 8).
+- **Build ROM** warns when an exit drops the player in a wall, on an actor
+  or straight into another exit, and when text uses letters the font lacks.
+
 ## Hardware limits the editor follows
 
-- 256 background tiles and 256 sprite tiles, 8x8 pixels, 4 colours each.
+- 192 background tiles (tiles 192-255 hold the text-box font) and 256 sprite
+  tiles, 8x8 pixels, 4 colours each.
 - 4 background palettes + 4 sprite palettes; colour 0 is a shared backdrop
-  (and transparent for sprites).
+  (and transparent for sprites). Text boxes use background palette 3.
 - A background palette covers a 16x16 pixel area.
-- 64 sprites on screen; the 16x16 player uses 4, leaving 60 for the scene.
-  The NES shows only 8 per scanline.
+- 64 sprites on screen; the 16x16 player uses 4 and each actor 4, and plain
+  sprites share the rest. The NES shows only 8 per scanline.
+- Up to 20 scenes, 8 actors and 16 exits per scene (NROM's 32 KB is the
+  real limit; each scene takes about 1 KB).
 
 ## The player
 
@@ -90,7 +111,7 @@ walls as in most top-down games. **Show solid** marks walls on the scene.
 1. **Done:** one scene, tile and sprite editing, player moves with the
    d-pad, builds an NROM ROM.
 2. **Done:** solid tiles and collision; 16x16 player with walk animation.
-3. Several scenes with exits between them; text boxes and NPCs.
+3. **Done:** several scenes with exits between them; text boxes and actors.
 4. Event blocks (drag-and-drop actions: show text, set flag, change scene).
 5. UxROM mapper for bigger games; music via FamiTone2 or similar.
 6. In-browser emulator preview.

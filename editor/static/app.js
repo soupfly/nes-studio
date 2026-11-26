@@ -1,5 +1,5 @@
 "use strict";
-// NES Studio editor: one scene, tiles, palettes, sprites. Plain JS, no build step.
+// NES Studio editor: scenes, tiles, palettes, sprites, actors, exits. Plain JS, no build step.
 
 const NES_RGB = [
   "#626262","#001fb2","#2404c8","#5200b2","#730076","#800024","#730b00","#522800",
@@ -12,6 +12,9 @@ const NES_RGB = [
   "#e9e681","#cef481","#b6fb9a","#a9fac3","#a9f0f4","#b8b8b8","#000000","#000000",
 ];
 const MAP_W = 32, MAP_H = 30, SCALE = 2, MAX_SPRITES = 60, SHEET_W = 12;
+const MAX_BG_TILES = 192;   // BG tiles 192-255 hold the text-box font
+const MAX_ACTORS = 8, MAX_EXITS = 16, MAX_SCENES = 20, MAX_TEXT = 1000;
+const FONT_CHARS = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,!?'-:()\"/";
 // player sheet: 2x2-tile frames, 2 tiles apart: down, down, up, up, side, side
 const FACES = [{ name: "down", off: 0 }, { name: "up", off: 4 }, { name: "right", off: 8 }, { name: "left", off: 8, flip: true }];
 const BLANK = () => Array(8).fill("00000000");
@@ -26,7 +29,13 @@ const ui = {
   slot: null,           // {bank, pal, idx} selected for the NES colour picker
   mode: "tiles",
   big: false,           // pixel editor shows 2x2 tiles
+  scene: 0,             // scene being edited
+  sel: null,            // {kind: "actor" | "exit", i}
+  drag: null,           // actor being moved, or exit being drawn
+  picking: null,        // {from scene, exit index} while choosing an exit's arrival spot
 };
+
+const cur = () => P.scenes[ui.scene];
 
 const $ = (id) => document.getElementById(id);
 const rgb = (n) => NES_RGB[n & 0x3f];
@@ -72,7 +81,7 @@ const solidSet = () => new Set(P.solid);
 
 function drawScene() {
   const c = $("scene"), ctx = c.getContext("2d");
-  const s = P.scene;
+  const s = cur();
   for (let y = 0; y < MAP_H; y++)
     for (let x = 0; x < MAP_W; x++)
       drawTile(ctx, "bg", s.map[y][x], s.attrs[y >> 1][x >> 1], x * 8 * SCALE, y * 8 * SCALE, SCALE);
@@ -103,12 +112,53 @@ function drawScene() {
   for (const spr of s.sprites)
     drawTile(ctx, "sprite", spr.tile, spr.palette, spr.x * SCALE, spr.y * SCALE, SCALE,
              { transparent: true, flipH: spr.flipH, flipV: spr.flipV });
-  const pl = s.player;
-  drawMeta(ctx, pl.tile, pl.palette, pl.x * SCALE, pl.y * SCALE, SCALE, false);
-  ctx.strokeStyle = "#ffeb3b";
-  ctx.strokeRect(pl.x * SCALE - .5, pl.y * SCALE - .5, 32 + 1, 32 + 1);
-  ctx.strokeStyle = "rgba(255,235,59,.6)";     // the feet hitbox the engine uses
-  ctx.strokeRect((pl.x + 3) * SCALE + .5, (pl.y + 8) * SCALE + .5, 10 * SCALE - 1, 8 * SCALE - 1);
+  s.actors.forEach((a, i) => {
+    drawMeta(ctx, a.tile, a.palette, a.x * SCALE, a.y * SCALE, SCALE, false);
+    const sel = ui.sel && ui.sel.kind === "actor" && ui.sel.i === i;
+    ctx.strokeStyle = sel ? "#fff" : "rgba(120,255,160,.8)";
+    ctx.strokeRect(a.x * SCALE - .5, a.y * SCALE - .5, 33, 33);
+  });
+
+  // exits, and where exits from any scene arrive in this one
+  ctx.font = "bold 11px system-ui, sans-serif";
+  s.exits.forEach((e, i) => {
+    const sel = ui.sel && ui.sel.kind === "exit" && ui.sel.i === i;
+    ctx.fillStyle = "rgba(60,140,255,.35)";
+    ctx.fillRect(e.x * 16, e.y * 16, e.w * 16, e.h * 16);
+    ctx.strokeStyle = sel ? "#fff" : "rgba(120,180,255,.9)";
+    ctx.strokeRect(e.x * 16 + .5, e.y * 16 + .5, e.w * 16 - 1, e.h * 16 - 1);
+    ctx.fillStyle = "#fff";
+    const to = P.scenes[e.to] ? P.scenes[e.to].name : "?";
+    ctx.fillText("to " + to, e.x * 16 + 3, e.y * 16 + 12);
+  });
+  P.scenes.forEach((from, si) => from.exits.forEach((e) => {
+    if (e.to !== ui.scene) return;
+    ctx.setLineDash([4, 3]);
+    ctx.strokeStyle = "rgba(120,180,255,.95)";
+    ctx.strokeRect(e.toX * SCALE + .5, e.toY * SCALE + .5, 31, 31);
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#fff";
+    ctx.fillText("from " + from.name, e.toX * SCALE, e.toY * SCALE - 3);
+  }));
+  if (ui.drag && ui.drag.kind === "newexit") {
+    const r = exitRect(ui.drag);
+    ctx.strokeStyle = "#fff";
+    ctx.strokeRect(r.x * 16 + .5, r.y * 16 + .5, r.w * 16 - 1, r.h * 16 - 1);
+  }
+
+  if (P.start.scene === ui.scene) {
+    const st = P.start, pl = P.player;
+    drawMeta(ctx, pl.tile, pl.palette, st.x * SCALE, st.y * SCALE, SCALE, false);
+    ctx.strokeStyle = "#ffeb3b";
+    ctx.strokeRect(st.x * SCALE - .5, st.y * SCALE - .5, 32 + 1, 32 + 1);
+    ctx.strokeStyle = "rgba(255,235,59,.6)";     // the feet hitbox the engine uses
+    ctx.strokeRect((st.x + 3) * SCALE + .5, (st.y + 8) * SCALE + .5, 10 * SCALE - 1, 8 * SCALE - 1);
+  }
+}
+
+function exitRect(d) {
+  return { x: Math.min(d.x0, d.x1), y: Math.min(d.y0, d.y1),
+           w: Math.abs(d.x1 - d.x0) + 1, h: Math.abs(d.y1 - d.y0) + 1 };
 }
 
 function drawTileset() {
@@ -121,8 +171,8 @@ function drawTileset() {
   if (ui.bank === "bg") {
     ctx.fillStyle = "#ff3030";
     for (const n of P.solid) if (n < tiles.length) ctx.fillRect((n % 16) * 16 + 11, (n >> 4) * 16 + 1, 4, 4);
-  } else if (sheetOk(P.scene.player.tile)) {
-    const b = P.scene.player.tile;
+  } else if (sheetOk(P.player.tile)) {
+    const b = P.player.tile;
     ctx.strokeStyle = "#ffeb3b";
     ctx.strokeRect((b % 16) * 16 + .5, (b >> 4) * 16 + .5, SHEET_W * 16 - 1, 31);
   }
@@ -130,6 +180,13 @@ function drawTileset() {
   const size = ui.big ? 32 : 16;
   ctx.strokeStyle = "#fff";
   ctx.strokeRect((t % 16) * 16 + .5, (t >> 4) * 16 + .5, size - 1, size - 1);
+  if (ui.bank === "bg") {           // grey out the font's tiles
+    ctx.fillStyle = "rgba(80,80,90,.7)";
+    ctx.fillRect(0, MAX_BG_TILES / 16 * 16, 256, 256 - MAX_BG_TILES);
+    ctx.fillStyle = "#ccc";
+    ctx.font = "11px system-ui, sans-serif";
+    ctx.fillText("192-255: text-box font", 6, MAX_BG_TILES + 20);
+  }
   $("tileinfo").textContent = `Tile ${t} of ${tiles.length}`;
   $("solidbox").style.display = ui.bank === "bg" ? "" : "none";
   $("solid").checked = P.solid.includes(t);
@@ -168,7 +225,7 @@ function drawPreview() {
   const c = $("preview"), ctx = c.getContext("2d");
   ctx.fillStyle = rgb(P.palettes.bg[0][0]);
   ctx.fillRect(0, 0, c.width, c.height);
-  const pl = P.scene.player;
+  const pl = P.player;
   if (!sheetOk(pl.tile)) return;
   const frame = (previewTick >> 3) & 1;
   FACES.forEach((f, i) => {
@@ -233,6 +290,8 @@ function buildNesPicker() {
 }
 
 function redraw() {
+  buildScenes();
+  buildInspector();
   buildPalettes();
   drawTileset();
   drawPixelEditor();
@@ -258,7 +317,7 @@ function cellAt(canvas, e, size) {
 function setPixel(px, py, v) {
   const tiles = P.tiles[ui.bank];
   const { t, x, y } = pixelTarget(px, py);
-  if (t > 255) return;
+  if (t > 255 || (ui.bank === "bg" && t >= MAX_BG_TILES)) return;
   while (tiles.length <= t) tiles.push(BLANK());
   const row = tiles[t][y];
   if (+row[x] === v) return;
@@ -267,8 +326,26 @@ function setPixel(px, py, v) {
   redraw();
 }
 
+function actorAt(px, py) {
+  const list = cur().actors;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const a = list[i];
+    if (px >= a.x && px < a.x + 16 && py >= a.y && py < a.y + 16) return i;
+  }
+  return -1;
+}
+
+function exitAt(tx, ty) {
+  const list = cur().exits;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const e = list[i];
+    if (tx >= e.x && tx < e.x + e.w && ty >= e.y && ty < e.y + e.h) return i;
+  }
+  return -1;
+}
+
 function spriteAt(px, py) {
-  const list = P.scene.sprites;
+  const list = cur().sprites;
   for (let i = list.length - 1; i >= 0; i--) {
     const s = list[i];
     if (px >= s.x && px < s.x + 8 && py >= s.y && py < s.y + 8) return i;
@@ -282,8 +359,21 @@ function sceneEdit(e, first) {
   const [px, py] = cellAt($("scene"), e, SCALE);      // NES pixels
   const tx = px >> 3, ty = py >> 3;
   if (tx < 0 || ty < 0 || tx >= MAP_W || ty >= MAP_H) return;
-  const s = P.scene;
+  const s = cur();
   const right = e.buttons === 2 || e.button === 2;
+  if (ui.picking) {                    // choosing where an exit arrives
+    if (!first) return;
+    const pk = ui.picking;
+    const ex = P.scenes[pk.scene].exits[pk.i];
+    ex.toX = clamp(px - 8, 0, 240);
+    ex.toY = clamp(py - 8, 8, 223);
+    ui.picking = null;
+    ui.scene = pk.scene;
+    ui.sel = { kind: "exit", i: pk.i };
+    markDirty(); redraw();
+    setStatus("arrival spot set");
+    return;
+  }
   switch (ui.mode) {
     case "tiles":
       if (right) { ui.tile.bg = s.map[ty][tx]; setBank("bg"); return; }
@@ -305,11 +395,60 @@ function sceneEdit(e, first) {
       break;
     }
     case "player": {
-      const tile = sheetOk(ui.tile.sprite) ? ui.tile.sprite : s.player.tile;
+      const tile = sheetOk(ui.tile.sprite) ? ui.tile.sprite : P.player.tile;
       if (first && tile !== ui.tile.sprite)
         setStatus(`a player sheet must start in tile columns 0-${16 - SHEET_W}; kept tile ${tile}`);
-      s.player = { x: clamp(px - 8, 0, 240), y: clamp(py - 8, 8, 223), tile, palette: ui.pal.sprite };
+      P.player = { tile, palette: ui.pal.sprite };
+      P.start = { scene: ui.scene, x: clamp(px - 8, 0, 240), y: clamp(py - 8, 8, 223) };
       markDirty(); redraw();
+      break;
+    }
+    case "actors": {
+      if (!first) {                    // dragging the selected actor
+        if (ui.drag && ui.drag.kind === "actor") {
+          const a = s.actors[ui.drag.i];
+          a.x = clamp(px - ui.drag.dx, 0, 240);
+          a.y = clamp(py - ui.drag.dy, 8, 223);
+          markDirty(); drawScene();
+        }
+        return;
+      }
+      const hit = actorAt(px, py);
+      if (right) {
+        if (hit >= 0) { s.actors.splice(hit, 1); ui.sel = null; markDirty(); redraw(); }
+        return;
+      }
+      if (hit >= 0) {
+        ui.sel = { kind: "actor", i: hit };
+        ui.drag = { kind: "actor", i: hit, dx: px - s.actors[hit].x, dy: py - s.actors[hit].y };
+        redraw();
+        return;
+      }
+      if (s.actors.length >= MAX_ACTORS) return setStatus(`at most ${MAX_ACTORS} actors in a scene`);
+      if (s.sprites.length + 4 * (s.actors.length + 1) > MAX_SPRITES)
+        return setStatus("no sprite slots left for another actor");
+      if (ui.tile.sprite % 16 === 15) return setStatus("an actor's tile can't be in the last column");
+      s.actors.push({ x: clamp(px - 8, 0, 240), y: clamp(py - 8, 8, 223),
+                      tile: ui.tile.sprite, palette: ui.pal.sprite, text: "" });
+      ui.sel = { kind: "actor", i: s.actors.length - 1 };
+      markDirty(); redraw();
+      $("actortext") && $("actortext").focus();
+      break;
+    }
+    case "exits": {
+      if (!first) {
+        if (ui.drag && ui.drag.kind === "newexit") { ui.drag.x1 = tx; ui.drag.y1 = ty; drawScene(); }
+        return;
+      }
+      const hit = exitAt(tx, ty);
+      if (right) {
+        if (hit >= 0) { s.exits.splice(hit, 1); ui.sel = null; markDirty(); redraw(); }
+        return;
+      }
+      if (hit >= 0) { ui.sel = { kind: "exit", i: hit }; redraw(); return; }
+      if (s.exits.length >= MAX_EXITS) return setStatus(`at most ${MAX_EXITS} exits in a scene`);
+      ui.drag = { kind: "newexit", x0: tx, y0: ty, x1: tx, y1: ty };
+      drawScene();
       break;
     }
   }
@@ -319,14 +458,162 @@ const MODE_HINTS = {
   tiles: "Left-drag paints the selected background tile. Right-click picks a tile from the scene.",
   attrs: "Left-drag sets the selected BG palette for each 16x16 area. Right-click picks one.",
   sprites: "Left-click places the selected sprite tile and palette. Right-click removes a sprite.",
-  player: "Left-click sets where the player starts. The selected sprite tile is the first tile of its 16x16 walk sheet (yellow box in the sprite tiles); the small box is the hitbox.",
+  player: "Left-click sets where the game starts, in this scene. The selected sprite tile is the first tile of the player's 16x16 walk sheet (yellow box in the sprite tiles); the small box is the hitbox.",
+  actors: "Left-click empty ground to add an actor (16x16, using the selected sprite tile as its top-left). Click an actor to select and drag it, right-click to remove. Players talk to actors by facing them and pressing A.",
+  exits: "Drag a rectangle to make an exit. Click an exit to set where it leads, right-click to remove. The exit fires when the middle of the player's feet enters it.",
 };
+
+// Finish dragging: a new exit gets created when the mouse goes up.
+function endDrag() {
+  const d = ui.drag;
+  ui.drag = null;
+  if (!d || d.kind !== "newexit") return;
+  const r = exitRect(d);
+  const s = cur();
+  const to = P.scenes.length > 1 ? (ui.scene + 1) % P.scenes.length : ui.scene;
+  s.exits.push({ ...r, to, toX: 120, toY: 112 });
+  ui.sel = { kind: "exit", i: s.exits.length - 1 };
+  markDirty(); redraw();
+  setStatus("exit added: choose where it leads below");
+}
+
+// ---------------------------------------------------------------- scenes
+
+function newScene(name) {
+  return {
+    name, map: Array.from({ length: MAP_H }, () => Array(MAP_W).fill(0)),
+    attrs: Array.from({ length: 15 }, () => Array(16).fill(0)),
+    sprites: [], actors: [], exits: [],
+  };
+}
+
+function switchScene(i) {
+  ui.scene = i;
+  ui.sel = null;
+  ui.drag = null;
+  redraw();
+}
+
+function buildScenes() {
+  const sel = $("scenesel");
+  sel.innerHTML = "";
+  P.scenes.forEach((s, i) => {
+    const o = document.createElement("option");
+    o.value = i;
+    o.textContent = `${i + 1}. ${s.name}` + (P.start.scene === i ? "  (start)" : "");
+    sel.appendChild(o);
+  });
+  sel.value = ui.scene;
+  $("picking").style.display = ui.picking ? "" : "none";
+}
+
+function addScene() {
+  if (P.scenes.length >= MAX_SCENES) return setStatus(`at most ${MAX_SCENES} scenes`);
+  const name = prompt("Name for the new scene:", `Scene ${P.scenes.length + 1}`);
+  if (!name) return;
+  P.scenes.push(newScene(name.trim() || `Scene ${P.scenes.length + 1}`));
+  markDirty();
+  switchScene(P.scenes.length - 1);
+}
+
+function renameScene() {
+  const name = prompt("Rename scene:", cur().name);
+  if (!name || !name.trim()) return;
+  cur().name = name.trim();
+  markDirty(); redraw();
+}
+
+function deleteScene() {
+  if (P.scenes.length === 1) return setStatus("a project needs at least one scene");
+  const gone = ui.scene;
+  const leadIn = P.scenes.reduce((n, s, i) => n + (i === gone ? 0 : s.exits.filter((e) => e.to === gone).length), 0);
+  const msg = `Delete scene "${cur().name}"?` + (leadIn ? ` ${leadIn} exit(s) leading here will be removed too.` : "");
+  if (!confirm(msg)) return;
+  P.scenes.splice(gone, 1);
+  for (const s of P.scenes) {
+    s.exits = s.exits.filter((e) => e.to !== gone);
+    for (const e of s.exits) if (e.to > gone) e.to--;
+  }
+  if (P.start.scene === gone) P.start = { scene: 0, x: 120, y: 112 };
+  else if (P.start.scene > gone) P.start.scene--;
+  markDirty();
+  switchScene(Math.min(gone, P.scenes.length - 1));
+}
+
+// ---------------------------------------------------------------- inspector
+
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function textNotes(text) {
+  const bad = [...new Set([...text.toUpperCase()].filter((c) => !FONT_CHARS.includes(c) && c !== "\n"))];
+  const words = text.trim() ? text.trim().split(/\s+/).length : 0;
+  let note = `${text.length}/${MAX_TEXT} characters, ${words} words. Text shows in capitals; a blank line starts a new page.`;
+  if (bad.length) note += ` Not in the font (shown as spaces): ${bad.join(" ")}`;
+  return note;
+}
+
+function buildInspector() {
+  const box = $("inspector");
+  const s = cur();
+  const sel = ui.sel;
+  if (sel && sel.kind === "actor" && s.actors[sel.i]) {
+    const a = s.actors[sel.i];
+    box.innerHTML = `
+      <h2>Actor ${sel.i + 1}</h2>
+      <div class="row">x ${a.x}, y ${a.y} &middot; tile ${a.tile} &middot; palette SP${a.palette}
+        <button id="actorlook">Use selected tile + palette</button>
+        <button id="actordel" class="danger">Delete</button></div>
+      <label class="block">What they say
+        <textarea id="actortext" rows="4" maxlength="${MAX_TEXT}">${esc(a.text)}</textarea></label>
+      <p class="hint" id="actornote">${esc(textNotes(a.text))}</p>`;
+    $("actortext").oninput = (e) => { a.text = e.target.value; $("actornote").textContent = textNotes(a.text); markDirty(); };
+    $("actordel").onclick = () => { s.actors.splice(sel.i, 1); ui.sel = null; markDirty(); redraw(); };
+    $("actorlook").onclick = () => {
+      if (ui.tile.sprite % 16 === 15) return setStatus("an actor's tile can't be in the last column");
+      a.tile = ui.tile.sprite; a.palette = ui.pal.sprite; markDirty(); redraw();
+    };
+    return;
+  }
+  if (sel && sel.kind === "exit" && s.exits[sel.i]) {
+    const e = s.exits[sel.i];
+    const opts = P.scenes.map((sc, i) => `<option value="${i}"${i === e.to ? " selected" : ""}>${esc(sc.name)}</option>`).join("");
+    box.innerHTML = `
+      <h2>Exit ${sel.i + 1}</h2>
+      <div class="row">tiles ${e.x},${e.y}, ${e.w}x${e.h}
+        <label>leads to <select id="exitto">${opts}</select></label>
+        <span>arriving at x ${e.toX}, y ${e.toY}</span>
+        <button id="exitpick">Pick arrival spot</button>
+        <button id="exitdel" class="danger">Delete</button></div>`;
+    $("exitto").onchange = (ev) => { e.to = +ev.target.value; markDirty(); redraw(); };
+    $("exitdel").onclick = () => { s.exits.splice(sel.i, 1); ui.sel = null; markDirty(); redraw(); };
+    $("exitpick").onclick = () => {
+      ui.picking = { scene: ui.scene, i: sel.i };
+      ui.scene = e.to;
+      ui.sel = null;
+      redraw();
+      setStatus(`click in "${P.scenes[e.to].name}" where the player should arrive`);
+    };
+    return;
+  }
+  box.innerHTML = "";
+}
 
 function wire() {
   const scene = $("scene");
   scene.oncontextmenu = (e) => e.preventDefault();
   scene.onmousedown = (e) => sceneEdit(e, true);
   scene.onmousemove = (e) => { if (e.buttons) sceneEdit(e, false); };
+  window.addEventListener("mouseup", endDrag);
+  $("scenesel").onchange = (e) => { ui.picking = null; switchScene(+e.target.value); };
+  $("addscene").onclick = addScene;
+  $("renscene").onclick = renameScene;
+  $("delscene").onclick = deleteScene;
+  $("cancelpick").onclick = () => {
+    const pk = ui.picking;
+    ui.picking = null;
+    if (pk) { ui.scene = pk.scene; ui.sel = { kind: "exit", i: pk.i }; }
+    redraw();
+  };
 
   const ts = $("tileset");
   ts.onmousedown = (e) => {
@@ -334,6 +621,7 @@ function wire() {
     if (ui.big) { x = Math.min(x, 14); y = Math.min(y, 14); }   // keep the 2x2 block in the grid
     const n = y * 16 + x;
     // in 16x16 mode any block can be picked; drawing in it adds the tiles
+    if (ui.bank === "bg" && n >= MAX_BG_TILES) return setStatus("tiles 192-255 hold the text-box font");
     if (n < P.tiles[ui.bank].length || ui.big) { ui.tile[ui.bank] = n; redraw(); }
   };
 
@@ -356,7 +644,8 @@ function wire() {
 
   $("addtile").onclick = () => {
     const tiles = P.tiles[ui.bank];
-    if (tiles.length >= 256) return setStatus("a bank holds 256 tiles");
+    const most = ui.bank === "bg" ? MAX_BG_TILES : 256;
+    if (tiles.length >= most) return setStatus(`this bank holds ${most} tiles`);
     tiles.push(BLANK());
     ui.tile[ui.bank] = tiles.length - 1;
     markDirty(); redraw();
@@ -366,6 +655,7 @@ function wire() {
   document.querySelectorAll("input[name=mode]").forEach((r) => {
     r.onchange = () => {
       ui.mode = r.value;
+      ui.sel = null;
       $("modehint").textContent = MODE_HINTS[ui.mode];
       if (ui.mode === "tiles" || ui.mode === "attrs") setBank("bg");
       else setBank("sprite");
@@ -426,13 +716,14 @@ async function runRom() {
 }
 
 async function init() {
-  P = await (await fetch("/api/project")).json();
+  const r = await fetch("/api/project");
+  P = await r.json();
+  if (!r.ok) { showLog(P.error, true); setStatus("can't open the project"); return; }
   $("projname").textContent = P.name;
   document.title = `${P.name} - NES Studio`;
   $("modehint").textContent = MODE_HINTS[ui.mode];
   if (!P.tiles.bg.length) P.tiles.bg.push(BLANK());
   if (!P.tiles.sprite.length) P.tiles.sprite.push(BLANK());
-  if (!P.solid) P.solid = [];
   ui.tile.bg = Math.min(1, P.tiles.bg.length - 1);
   buildNesPicker();
   wire();

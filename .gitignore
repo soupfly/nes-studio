@@ -4,3 +4,4 @@ toolchain/
 *.o
 boot_test.txt
 boot_test.png
+boot_test_text.png
