@@ -1,4 +1,4 @@
-// Tests for the pixel editor's flip, rotate and copy helpers
+// Tests for the pixel editor's flip and copy helpers
 // (editor/static/tiletools.js): node tests/tiletools_test.js
 "use strict";
 const path = require("path");
@@ -19,11 +19,6 @@ const g = tt.readBlock(tiles, 0, false);
 check("reading a tile gives its pixels", g[3].join("") === "01111000");
 check("flip left-right mirrors each row", tt.flipAcross(g)[3].join("") === "00011110");
 check("flip upside down reverses the rows", tt.flipDown(g)[0].join("") === "00000000" && tt.flipDown(g)[7].join("") === "01000000");
-const r = tt.rotate(g);
-check("rotate turns the arrow to point down", r[1].join("") === "01111111" && r[4].join("") === "00001000",
-  `${r[1].join("")} / ${r[4].join("")}`);
-const r4 = tt.rotate(tt.rotate(tt.rotate(tt.rotate(g))));
-check("four rotations get back where you started", JSON.stringify(r4) === JSON.stringify(g));
 check("flipping twice gets back where you started", JSON.stringify(tt.flipAcross(tt.flipAcross(g))) === JSON.stringify(g));
 
 // 16x16 blocks span tiles t, t+1, t+16, t+17

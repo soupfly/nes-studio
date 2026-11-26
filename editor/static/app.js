@@ -844,8 +844,7 @@ function buildInspector() {
         <label><input type="checkbox" id="sprfliph"${spr.flipH ? " checked" : ""}> Flip left-right</label>
         <label><input type="checkbox" id="sprflipv"${spr.flipV ? " checked" : ""}> Flip upside down</label>
       </div>
-      <p class="hint">The NES flips sprites for free, so one tile can face either way. It can't rotate them:
-        for that, rotate a copy of the tile in the pixel editor.</p>`;
+      <p class="hint">The NES flips sprites for free, so one tile can face either way.</p>`;
     $("sprfliph").onchange = (e) => { spr.flipH = e.target.checked; markDirty(); drawScene(); };
     $("sprflipv").onchange = (e) => { spr.flipV = e.target.checked; markDirty(); drawScene(); };
     $("sprdel").onclick = () => { s.sprites.splice(sel.i, 1); ui.sel = null; markDirty(); redraw(); };
@@ -962,7 +961,7 @@ function wire() {
   pe.onmousedown = paint;
   pe.onmousemove = (e) => { if (e.buttons) paint(e); };
 
-  // flip, rotate, copy and paste the tile (or the 16x16 block) being edited
+  // flip, copy and paste the tile (or the 16x16 block) being edited
   const blockTool = (change) => {
     const bank = ui.bank, t = ui.tile[bank], limit = bank === "bg" ? MAX_BG_TILES : 256;
     if (!TileTools.blockFits(t, ui.big, limit))
@@ -974,7 +973,6 @@ function wire() {
     TileTools.writeBlock(tiles, t, fn(TileTools.readBlock(tiles, t, ui.big))));
   $("tflipx").onclick = () => transform(TileTools.flipAcross);
   $("tflipy").onclick = () => transform(TileTools.flipDown);
-  $("trot").onclick = () => transform(TileTools.rotate);
   $("tcopy").onclick = () => {
     const bank = ui.bank, t = ui.tile[bank];
     ui.clip = TileTools.readBlock(P.tiles[bank], t, ui.big);

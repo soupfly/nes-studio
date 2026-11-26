@@ -24,13 +24,12 @@ python3 editor/server.py projects/demo
 ```
 
 Open http://127.0.0.1:8765/ and edit. Under the pixel editor, **Flip**
-(left-right or upside down), **Rotate** (90 degrees clockwise), **Copy** and
-**Paste** work on the tile being edited, or on the whole 16x16 block when
-**Edit 16x16** is ticked: draw one arrow, copy it to three more places and
-rotate each. In **Place sprites** mode, click a placed sprite to select it,
-drag it, or tick **Flip left-right** / **Flip upside down**; the NES flips
-sprites for free but can't rotate them, and can't flip background tiles at
-all, so those need flipped or rotated copies made with the tools above. **&#9654; Play** saves, builds and
+(left-right or upside down), **Copy** and **Paste** work on the tile being
+edited, or on the whole 16x16 block when **Edit 16x16** is ticked. In
+**Place sprites** mode, click a placed sprite to select it, drag it, or tick
+**Flip left-right** / **Flip upside down**; the NES flips sprites for free
+but can't flip background tiles, so those need flipped copies made with the
+tools above. **&#9654; Play** saves, builds and
 runs the game right in the editor (arrows or WASD move, X or K is A, Z or J
 is B, Enter is Start, Shift is Select, Esc closes). **Build ROM** saves and
 builds `projects/demo/build/game.nes`; **Run in FCEUX** opens it there.
@@ -103,7 +102,7 @@ fceux --loadlua tests/boot_test.lua projects/demo/build/game.nes
 | `editor/static/player.js` | The Play window: picture, keys and sound |
 | `editor/static/pngimport.js` | Converting images to NES tiles, palettes and maps (also runs in Node) |
 | `editor/static/importwin.js` | The Import PNG window |
-| `editor/static/tiletools.js` | Flip, rotate, copy and paste for tiles (also runs in Node) |
+| `editor/static/tiletools.js` | Flip, copy and paste for tiles (also runs in Node) |
 | `editor/static/blocks.js` | The drag-and-drop block editor |
 | `engine/main.s` | The NES runtime (6502 assembly): start-up, main loop, VRAM updates, scene loading |
 | `engine/scroll.s` | Camera, drawing map columns and rows in as it moves, colour areas |

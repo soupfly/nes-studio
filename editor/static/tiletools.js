@@ -1,5 +1,5 @@
 "use strict";
-// Flipping, rotating, copying and pasting tiles for the pixel editor. A tile
+// Flipping, copying and pasting tiles for the pixel editor. A tile
 // is 8 strings of 8 digits 0-3 (as in project.json); a "block" is one tile,
 // or the 2x2 tiles t, t+1, t+16, t+17 when editing 16x16. These functions
 // only use plain arrays, so they also run in Node (tests/tiletools_test.js).
@@ -37,8 +37,6 @@ function writeBlock(tiles, t, grid) {
 
 const flipAcross = (g) => g.map((row) => row.slice().reverse());     // left <-> right
 const flipDown = (g) => g.slice().reverse().map((row) => row.slice()); // top <-> bottom
-// 90 degrees clockwise: the left column becomes the top row.
-const rotate = (g) => g.map((_, y) => g.map((row) => row[y]).reverse());
 
 // Can a block start at tile t? (16x16 needs t+1 and t+16 in the same grid.)
 function blockFits(t, big, limit) {
@@ -46,7 +44,7 @@ function blockFits(t, big, limit) {
   return t % 16 !== 15 && t + 17 < limit;
 }
 
-const api = { readBlock, writeBlock, flipAcross, flipDown, rotate, blockFits };
+const api = { readBlock, writeBlock, flipAcross, flipDown, blockFits };
 if (typeof module !== "undefined") module.exports = api;
 else window.TileTools = api;
 })();
