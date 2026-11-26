@@ -1,0 +1,6 @@
+build/
+__pycache__/
+toolchain/
+*.o
+boot_test.txt
+boot_test.png

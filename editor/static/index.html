@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>NES Studio</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <strong>NES Studio</strong>
+  <span id="projname"></span>
+  <button id="save">Save</button>
+  <button id="build">Build ROM</button>
+  <a id="download" href="/api/rom">Download .nes</a>
+  <button id="run">Run in emulator</button>
+  <span id="status"></span>
+</header>
+
+<main>
+  <section id="left">
+    <h2>Palettes</h2>
+    <p class="hint">Click a colour slot, then pick from the NES colours. Slot 0 is the shared backdrop.</p>
+    <div id="palettes"></div>
+    <div id="nespicker"></div>
+
+    <h2>Tiles</h2>
+    <div class="row">
+      <label><input type="radio" name="bank" value="bg" checked> Background</label>
+      <label><input type="radio" name="bank" value="sprite"> Sprites</label>
+    </div>
+    <canvas id="tileset" width="256" height="256"></canvas>
+    <div class="row">
+      <span id="tileinfo"></span>
+      <button id="addtile">New tile</button>
+    </div>
+    <canvas id="pixeled" width="192" height="192"></canvas>
+    <p class="hint">Left-click paints with the selected colour slot, right-click picks it.</p>
+  </section>
+
+  <section id="center">
+    <div class="row" id="modes">
+      <label><input type="radio" name="mode" value="tiles" checked> Paint tiles</label>
+      <label><input type="radio" name="mode" value="attrs"> Paint palette areas</label>
+      <label><input type="radio" name="mode" value="sprites"> Place sprites</label>
+      <label><input type="radio" name="mode" value="player"> Player start</label>
+      <label><input type="checkbox" id="grid" checked> Grid</label>
+    </div>
+    <canvas id="scene" width="512" height="480"></canvas>
+    <p class="hint" id="modehint"></p>
+    <pre id="log"></pre>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
