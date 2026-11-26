@@ -33,3 +33,29 @@ select { background: #2a2d34; color: #e6e6e6; border: 1px solid #3a3e47; border-
 #inspector { background: #24272e; border: 1px solid #3a3e47; border-radius: 4px; padding: 8px 10px; margin: 8px 0; }
 label.block { display: block; margin-top: 6px; }
 textarea { width: 100%; background: #121317; color: #e6e6e6; border: 1px solid #3a3e47; border-radius: 4px; padding: 6px; font: 13px/1.4 monospace; text-transform: uppercase; }
+h3 { font-size: 12px; color: #9aa3b2; margin: 10px 0 4px; font-weight: 600; }
+#inspector { max-width: 620px; }
+.palette { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.chip { padding: 4px 10px; border-radius: 12px; cursor: grab; font-size: 12px; user-select: none; color: #111; font-weight: 600; }
+.chip-text, .block-text > .block-head { background: #8fb8ff; }
+.chip-setFlag, .chip-clearFlag, .block-setFlag > .block-head, .block-clearFlag > .block-head { background: #9be39b; }
+.chip-if, .block-if > .block-head { background: #ffd27a; }
+.chip-scene, .block-scene > .block-head { background: #d0a6ff; }
+.chip-wait, .block-wait > .block-head { background: #c8c8c8; }
+.blocks { display: flex; flex-direction: column; gap: 4px; }
+.blocks.nested { margin: 2px 6px 6px 18px; padding-left: 8px; border-left: 3px solid #ffd27a; }
+.block { background: #2e323b; border-radius: 6px; overflow: hidden; }
+.block.dragging { opacity: .4; }
+.block.over, .dropzone.over { outline: 2px dashed #fff; }
+.block-head { display: flex; gap: 6px; align-items: center; padding: 4px 6px; color: #111; font-weight: 600; flex-wrap: wrap; }
+.block-head select, .block-head input { font-weight: normal; padding: 2px 4px; }
+.block-head input[type=number] { width: 58px; background: #fff; color: #111; border: 0; border-radius: 3px; }
+.block-head select { background: #fff; color: #111; border: 0; }
+.block .grip { cursor: grab; opacity: .6; }
+.block-name { margin-right: 4px; }
+.block .del { margin-left: auto; }
+.block textarea { margin: 4px 6px 0; width: calc(100% - 12px); }
+.block .hint { margin: 2px 8px 6px; }
+.branch-label { font-size: 11px; color: #ffd27a; margin: 4px 8px 0; text-transform: uppercase; letter-spacing: .05em; }
+.dropzone { border: 1px dashed #4a4f5a; border-radius: 6px; color: #6f7684; font-size: 11px; padding: 5px 8px; }
+button.small { padding: 1px 8px; font-size: 12px; }

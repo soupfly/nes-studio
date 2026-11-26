@@ -11,8 +11,10 @@
 ;   scenes.inc    start position, player sheet, and per scene:
 ;                 sceneN_nt   1024 bytes: 960 tile numbers + 64 attribute bytes
 ;                 sceneN_spr  count, then OAM entries (y-1, tile, attr, x)
-;                 sceneN_act  count, then x, y, tile, attr, text pointer (6 bytes)
+;                 sceneN_act  count, then x, y, tile, attr, script pointer (6 bytes)
 ;                 sceneN_exit count, then x0, y0, x1, y1 (tiles), to, toX, toY
+;                 sceneN_trig count, then x0, y0, x1, y1 (tiles), script pointer
+;                 scripts     bytecode, see "Scripts" below
 ;                 text        page count, then PAGE_LINES x LINE_CHARS tiles a page
 ;
 ; OAM: slots 0-3 player, then 4 per actor, then the scene's sprites.
@@ -54,6 +56,18 @@ HIT_B = 15
 ACTOR_TOP = 4           ; actors block from 4 pixels below their top edge
 ACTOR_SIZE = 6          ; bytes per actor record
 EXIT_SIZE = 7           ; bytes per exit record
+TRIG_SIZE = 6           ; bytes per trigger record
+
+; script opcodes (tools/script.py writes these)
+OP_END   = 0            ; stop
+OP_TEXT  = 1            ; text pointer (2): show a text box
+OP_SET   = 2            ; flag: set it
+OP_CLEAR = 3            ; flag: clear it
+OP_IF    = 4            ; flag, else pointer (2): go on if set, else jump
+OP_JUMP  = 5            ; pointer (2)
+OP_SCENE = 6            ; scene, x, y: go to a scene
+OP_WAIT  = 7            ; frames: pause
+OP_COUNT = 8
 
 ; text box: rows 20-28, text on rows 22, 24, 26, columns 2-29
 BOX_TOP    = 20
@@ -80,6 +94,7 @@ player_y:    .res 1     ; $03
 facing:      .res 1     ; $04
 cur_scene:   .res 1     ; $05
 in_text:     .res 1     ; $06 nonzero while a text box is open
+cur_trigger: .res 1     ; $07 trigger the player stands in (1-based, 0 = none)
 pressed:     .res 1     ; buttons that went down this frame
 moving:      .res 1
 anim:        .res 1
@@ -105,12 +120,16 @@ text_ptr:    .res 2
 pages:       .res 1
 job_len:     .res 1     ; VRAM job for the next NMI: up to 32 bytes
 job_addr:    .res 2
+triggers:    .res 2
+script_ptr:  .res 2
+vec:         .res 2     ; jump vector for script opcodes
 
 .segment "OAM"
 oam: .res 256           ; shadow OAM, copied to the PPU every NMI
 
 .segment "BSS"
 job_buf: .res 32
+flags:   .res 8         ; 64 flags, cleared at power-on
 
 .segment "CODE"
 
@@ -166,6 +185,9 @@ main_loop:
     jsr move_player
     jsr draw_player
     jsr check_exits
+    bcs @moved_scene        ; a new scene starts outside every trigger
+    jsr check_triggers
+@moved_scene:
     jmp main_loop
 
 wait_frame:
@@ -236,6 +258,10 @@ load_scene:
     sta exits
     lda scene_exit_hi,x
     sta exits+1
+    lda scene_trig_lo,x
+    sta triggers
+    lda scene_trig_hi,x
+    sta triggers+1
 
     bit PPUSTATUS       ; 1024 bytes to $2000: tiles and attributes
     lda #$20
@@ -259,6 +285,8 @@ load_scene:
 
     jsr load_scene_sprites
     jsr draw_player
+    jsr trigger_here        ; arriving inside a trigger doesn't fire it
+    sta cur_trigger
 
     bit PPUSTATUS
 @vblank:
@@ -369,69 +397,138 @@ put_meta:
     tax
     rts
 
-; If the middle of the player's feet is in an exit, go through it.
-check_exits:
+; pt_x, pt_y = the tile under the middle of the player's feet.
+feet_tile:
     lda player_x
     clc
     adc #8
     lsr a
     lsr a
     lsr a
-    sta pt_x            ; tile column
+    sta pt_x
     lda player_y
     clc
     adc #12
     lsr a
     lsr a
     lsr a
-    sta pt_y            ; tile row
+    sta pt_y
+    rts
+
+; ptr = a list (count, then records starting x0, y0, x1, y1 in tiles),
+; tmp = record size. Returns A = 1-based number of the first record that
+; contains tile (pt_x, pt_y), or 0, and Y = that record's offset.
+find_rect:
     ldy #0
-    lda (exits),y
+    lda (ptr),y
     sta count
+    lda #0
+    sta tmp2
     iny
 @loop:
-    lda count
+    lda tmp2
+    cmp count
     beq @none
-    dec count
+    inc tmp2
     lda pt_x
-    cmp (exits),y       ; column >= x0?
-    bcc @skip0
+    cmp (ptr),y             ; column >= x0?
+    bcc @skip
     iny
     lda pt_y
-    cmp (exits),y       ; row >= y0?
-    bcc @skip1
+    cmp (ptr),y             ; row >= y0?
+    dey
+    bcc @skip
     iny
-    lda (exits),y
-    cmp pt_x            ; x1 >= column?
-    bcc @skip2
     iny
-    lda (exits),y
-    cmp pt_y            ; y1 >= row?
-    bcc @skip3
-    iny
-    lda (exits),y       ; destination scene
-    pha
-    iny
-    lda (exits),y
-    sta player_x
-    iny
-    lda (exits),y
-    sta player_y
-    pla
-    jmp load_scene
-@skip0:
-    iny
-@skip1:
-    iny
-@skip2:
-    iny
-@skip3:
+    lda (ptr),y
+    dey
+    dey
+    cmp pt_x                ; x1 >= column?
+    bcc @skip
     iny
     iny
     iny
-    iny
+    lda (ptr),y
+    dey
+    dey
+    dey
+    cmp pt_y                ; y1 >= row?
+    bcc @skip
+    lda tmp2
+    rts
+@skip:
+    tya
+    clc
+    adc tmp
+    tay
     jmp @loop
 @none:
+    lda #0
+    rts
+
+; If the middle of the player's feet is in an exit, go through it.
+; Carry set if the scene changed.
+check_exits:
+    jsr feet_tile
+    lda exits
+    sta ptr
+    lda exits+1
+    sta ptr+1
+    lda #EXIT_SIZE
+    sta tmp
+    jsr find_rect
+    bne @take
+    clc
+    rts
+@take:
+    iny
+    iny
+    iny
+    iny
+    lda (ptr),y             ; destination scene
+    pha
+    iny
+    lda (ptr),y
+    sta player_x
+    iny
+    lda (ptr),y
+    sta player_y
+    pla
+    jsr load_scene
+    sec
+    rts
+
+; A = 1-based number of the trigger under the player's feet (0 = none),
+; Y = its record offset in (ptr).
+trigger_here:
+    jsr feet_tile
+    lda triggers
+    sta ptr
+    lda triggers+1
+    sta ptr+1
+    lda #TRIG_SIZE
+    sta tmp
+    jmp find_rect
+
+; Run a trigger's script when the player steps into it.
+check_triggers:
+    jsr trigger_here
+    cmp cur_trigger
+    beq @same
+    sta cur_trigger
+    cmp #0
+    beq @same
+    iny
+    iny
+    iny
+    iny
+    lda (ptr),y
+    sta script_ptr
+    iny
+    lda (ptr),y
+    sta script_ptr+1
+    jmp run_script
+@same:
     rts
 
 ; ---------------------------------------------------------------------------
@@ -695,7 +792,7 @@ draw_player:
 ; ---------------------------------------------------------------------------
 ; Talking
 
-; A was pressed: if an actor is just in front of the player, show its text.
+; A was pressed: if an actor is just in front of the player, run its script.
 try_talk:
     ldx facing
     lda player_x
@@ -731,11 +828,11 @@ try_talk:
     iny
     iny
     lda (actors),y
-    sta text_ptr
+    sta script_ptr
     iny
     lda (actors),y
-    sta text_ptr+1
-    jmp show_text
+    sta script_ptr+1
+    jmp run_script
 @next:
     tya
     clc
@@ -946,6 +1043,127 @@ queue_job:                  ; A = length; job_addr already set
     jmp wait_frame
 
 ; ---------------------------------------------------------------------------
+; Scripts: bytecode at script_ptr, run until OP_END. The player waits.
+
+run_script:
+    ldy #0
+    lda (script_ptr),y
+    cmp #OP_COUNT
+    bcs @stop               ; unknown opcode: stop rather than crash
+    asl a
+    tax
+    lda op_table,x
+    sta vec
+    lda op_table+1,x
+    sta vec+1
+    jmp (vec)
+@stop:
+    rts
+
+; move script_ptr on by A bytes and run the next command
+script_next:
+    clc
+    adc script_ptr
+    sta script_ptr
+    bcc run_script
+    inc script_ptr+1
+    jmp run_script
+
+; script_ptr = the 2-byte pointer at offset Y
+script_goto:
+    lda (script_ptr),y
+    tax
+    iny
+    lda (script_ptr),y
+    sta script_ptr+1
+    stx script_ptr
+    jmp run_script
+
+op_end:
+    rts
+
+op_text:
+    ldy #1
+    lda (script_ptr),y
+    sta text_ptr
+    iny
+    lda (script_ptr),y
+    sta text_ptr+1
+    jsr show_text
+    lda #3
+    jmp script_next
+
+op_set:
+    jsr flag_bit
+    ora flags,x
+    sta flags,x
+    lda #2
+    jmp script_next
+
+op_clear:
+    jsr flag_bit
+    eor #$FF
+    and flags,x
+    sta flags,x
+    lda #2
+    jmp script_next
+
+op_if:
+    jsr flag_bit
+    and flags,x
+    beq @else
+    lda #4
+    jmp script_next
+@else:
+    ldy #2
+    jmp script_goto
+
+op_jump:
+    ldy #1
+    jmp script_goto
+
+op_scene:
+    ldy #2
+    lda (script_ptr),y
+    sta player_x
+    iny
+    lda (script_ptr),y
+    sta player_y
+    ldy #1
+    lda (script_ptr),y
+    jsr load_scene
+    lda #4
+    jmp script_next
+
+op_wait:
+    ldy #1
+    lda (script_ptr),y
+    sta count
+@loop:
+    jsr wait_frame
+    dec count
+    bne @loop
+    lda #2
+    jmp script_next
+
+; flag number at script offset 1 -> X = byte in flags, A = its bit
+flag_bit:
+    ldy #1
+    lda (script_ptr),y
+    and #7
+    tax
+    lda bit_mask,x
+    pha
+    lda (script_ptr),y
+    lsr a
+    lsr a
+    lsr a
+    and #7
+    tax
+    pla
+    rts
+
+; ---------------------------------------------------------------------------
 
 nmi:
     pha
@@ -995,6 +1213,8 @@ solid_table:    .incbin "solid.bin"
 face_offset:    .byte 0, 4, 8, 8    ; down, up, right, left (tiles into the sheet)
 probe_dx:       .byte 8, 8, 18, <-3 ; point just in front of the player
 probe_dy:       .byte 20, 3, 12, 12
+bit_mask:       .byte $01, $02, $04, $08, $10, $20, $40, $80
+op_table:       .word op_end, op_text, op_set, op_clear, op_if, op_jump, op_scene, op_wait
 
 .include "scenes.inc"
 

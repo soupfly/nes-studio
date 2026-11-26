@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 import build  # noqa: E402
 import font  # noqa: E402
 import project  # noqa: E402
+import script  # noqa: E402
 
 
 class EncodeTests(unittest.TestCase):
@@ -62,11 +63,14 @@ class EncodeTests(unittest.TestCase):
         p = project.default_project()
         p["scenes"][0]["exits"][0].update(toX=0, toY=8)                # into a wall
         p["scenes"][1]["exits"][0].update(toX=120, toY=8)              # onto the garden exit
-        p["scenes"][0]["actors"][0]["text"] = "Hi; there"
+        p["scenes"][0]["actors"][0]["script"] = [{"type": "text", "text": "Hi; there"}]
+        p["scenes"][0]["triggers"][0]["script"] = [
+            {"type": "scene", "scene": 1, "x": 0, "y": 8}]                # into the house wall
         w = "\n".join(build.warnings(p))
         self.assertIn("solid tile or actor in 'House'", w)
         self.assertIn("inside another exit in 'Garden'", w)
-        self.assertIn("no font tiles for ;", w)
+        self.assertIn("actor 1: no font tiles for ;", w)
+        self.assertIn("trigger 1's 'go to scene' puts the player on a solid tile", w)
 
     def test_text_wrap_and_pages(self):
         pages = font.wrap("one two three\n\n" + "word " * 30)
@@ -110,12 +114,56 @@ class EncodeTests(unittest.TestCase):
             with open(path, "w") as f:
                 f.write(project.dumps(v1))
             q = project.load(path)
-        self.assertEqual(q["format"], 3)
+        self.assertEqual(q["format"], 4)
+        self.assertEqual(q["flags"], [])
+        self.assertEqual(q["scenes"][0]["triggers"], [])
         self.assertEqual(q["solid"], [])
         self.assertEqual(q["start"], {"scene": 0, "x": 100, "y": 90})
         self.assertEqual(q["player"], {"tile": 0, "palette": 2})
         self.assertEqual(len(q["scenes"]), 1)
         self.assertEqual(q["scenes"][0]["exits"], [])
+
+    def test_upgrades_actor_text_to_script(self):
+        p = {"format": 3, "flags": None, "scenes": [{"actors": [
+            {"text": "Hello"}, {"text": "  "}], "exits": []}]}
+        project.upgrade(p)
+        self.assertEqual(p["scenes"][0]["actors"][0]["script"], [{"type": "text", "text": "Hello"}])
+        self.assertEqual(p["scenes"][0]["actors"][1]["script"], [])
+
+    def test_compiles_if_else(self):
+        texts = []
+        cmds = [{"type": "if", "flag": 3, "then": [{"type": "setFlag", "flag": 1}],
+                 "else": [{"type": "text", "text": "no"}]},
+                {"type": "wait", "frames": 10}]
+        lines = script.compile_script(cmds, "s", texts)
+        self.assertEqual(lines, [
+            "s:", f"    .byte {script.OP_IF}, 3", "    .word s_else1",
+            f"    .byte {script.OP_SET}, 1",
+            f"    .byte {script.OP_JUMP}", "    .word s_end1",
+            "s_else1:", f"    .byte {script.OP_TEXT}", "    .word text_0",
+            "s_end1:", f"    .byte {script.OP_WAIT}, 10", f"    .byte {script.OP_END}"])
+        self.assertEqual(texts[0][0], "text_0")
+
+    def test_rejects_bad_scripts(self):
+        bad = [
+            [{"type": "dance"}],
+            [{"type": "setFlag", "flag": 9}],                    # only 2 flags
+            [{"type": "wait", "frames": 0}],
+            [{"type": "scene", "scene": 7, "x": 10, "y": 10}],
+            [{"type": "if", "flag": 0, "then": [{"type": "nope"}], "else": []}],
+        ]
+        for cmds in bad:
+            p = project.default_project()
+            p["scenes"][0]["triggers"][0]["script"] = cmds
+            with self.assertRaises(project.ProjectError, msg=cmds):
+                project.validate(p)
+
+    def test_rejects_deep_nesting(self):
+        cmds = []
+        for _ in range(script.MAX_DEPTH + 2):
+            cmds = [{"type": "if", "flag": 0, "then": cmds, "else": []}]
+        with self.assertRaises(script.ScriptError):
+            script.validate(cmds, "s", 1, 1)
 
     def test_rejects_exit_to_missing_scene(self):
         p = project.default_project()

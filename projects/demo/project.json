@@ -1,5 +1,5 @@
 {
-  "format": 3,
+  "format": 4,
   "name": "Demo",
   "palettes": {
     "bg": [
@@ -81,6 +81,10 @@
     ]
   },
   "solid": [2, 3],
+  "flags": [
+    "met elder",
+    "saw pond"
+  ],
   "player": {
     "tile": 0,
     "palette": 0
@@ -166,7 +170,24 @@
           "y": 40,
           "tile": 34,
           "palette": 3,
-          "text": "THE GARDEN\n\nThe house is through the gap in the north wall. Please do not swim in the pond!"
+          "script": [
+            {
+              "type": "if",
+              "flag": 0,
+              "then": [
+                {
+                  "type": "text",
+                  "text": "THE GARDEN\n\nThe elder says: mind the pond!"
+                }
+              ],
+              "else": [
+                {
+                  "type": "text",
+                  "text": "THE GARDEN\n\nThe house is through the gap in the north wall. Someone lives there."
+                }
+              ]
+            }
+          ]
         }
       ],
       "exits": [
@@ -178,6 +199,31 @@
           "to": 1,
           "toX": 120,
           "toY": 180
+        }
+      ],
+      "triggers": [
+        {
+          "x": 18,
+          "y": 16,
+          "w": 11,
+          "h": 9,
+          "script": [
+            {
+              "type": "if",
+              "flag": 1,
+              "then": [],
+              "else": [
+                {
+                  "type": "text",
+                  "text": "The water looks cold and deep. Best not to swim."
+                },
+                {
+                  "type": "setFlag",
+                  "flag": 1
+                }
+              ]
+            }
+          ]
         }
       ]
     },
@@ -239,7 +285,28 @@
           "y": 96,
           "tile": 32,
           "palette": 2,
-          "text": "Ah, a visitor! Not many people find their way in here.\n\nThis house is made with NES Studio. Press A to talk to people and walk through gaps in the walls to change scene."
+          "script": [
+            {
+              "type": "if",
+              "flag": 0,
+              "then": [
+                {
+                  "type": "text",
+                  "text": "Back again? The garden is lovely this time of year."
+                }
+              ],
+              "else": [
+                {
+                  "type": "text",
+                  "text": "Ah, a visitor! Not many people find their way in here.\n\nThis house is made with NES Studio. Press A to talk to people and walk through gaps in the walls to change scene."
+                },
+                {
+                  "type": "setFlag",
+                  "flag": 0
+                }
+              ]
+            }
+          ]
         }
       ],
       "exits": [
@@ -252,7 +319,8 @@
           "toX": 120,
           "toY": 40
         }
-      ]
+      ],
+      "triggers": []
     }
   ]
 }

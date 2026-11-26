@@ -40,7 +40,8 @@ python3 -m unittest discover tests
 ```
 
 Play through the demo ROM in FCEUX: walk into the house, read the elder's
-text, walk back out, and bump into the walls and pond (writes
+text twice (checking the flag changes it), walk back out, set off the pond's
+trigger once, and bump into the walls and pond (writes
 `boot_test.txt` with PASS/FAIL lines, `boot_test.png` and
 `boot_test_text.png`):
 
@@ -57,6 +58,8 @@ fceux --loadlua tests/boot_test.lua projects/demo/build/game.nes
 | `tools/project.py` | Project file format, validation, the default project |
 | `tools/build.py` | project.json -> CHR, palettes, scene data -> ca65/ld65 -> ROM |
 | `tools/font.py` | Built-in text-box font, word wrapping, text encoding |
+| `tools/script.py` | Script blocks: checking them and compiling to engine bytecode |
+| `editor/static/blocks.js` | The drag-and-drop block editor |
 | `engine/main.s` | The NES runtime (6502 assembly) |
 | `engine/nrom.cfg` | ld65 memory map for NROM-256 (32 KB PRG + 8 KB CHR) |
 | `projects/demo/` | Example project |
@@ -66,16 +69,34 @@ fceux --loadlua tests/boot_test.lua projects/demo/build/game.nes
 - **Scenes:** pick one from the scene bar above the map, or add, rename and
   delete them there. **Player start** sets which scene the game begins in.
 - **Actors** are 16x16 characters or objects (tiles t, t+1, t+16, t+17 of
-  the sprite tiles). Select one to write what they say. The player can't walk
-  through them; facing one and pressing **A** opens a text box at the bottom of
-  the screen. Text is word-wrapped, 3 lines of 28 capitals per page; a blank
-  line starts a new page and **A** turns pages.
+  the sprite tiles). The player can't walk through them; facing one and
+  pressing **A** runs its script.
+- **Triggers** are rectangles of tiles whose script runs when the player
+  steps in (once per visit: they have to step out and back in again).
 - **Exits** are rectangles of tiles. Select one to choose the scene it leads
   to and **Pick arrival spot** to click where the player appears. The exit
   fires when the middle of the player's feet enters it (top-edge exits need
   to reach down to tile row 2, since the player can't go above y 8).
-- **Build ROM** warns when an exit drops the player in a wall, on an actor
+- **Build ROM** also warns when an exit drops the player in a wall, on an actor
   or straight into another exit, and when text uses letters the font lacks.
+
+## Scripts (event blocks)
+
+Select an actor or trigger to edit its script. Drag blocks from the coloured
+palette into the script (or click one to add it at the end), drag the
+&#9776; handle to move a block, and &times; to delete it.
+
+| Block | What it does |
+| --- | --- |
+| Show text | Opens a text box. Word-wrapped, 3 lines of 28 capitals per page; a blank line starts a new page and **A** turns pages. |
+| Set flag / Clear flag | Turns a named on/off flag on or off. Flags start off; pick **+ new flag...** to make one (up to 64). |
+| If flag is set | Runs the blocks under *then* if the flag is on, otherwise the ones under *otherwise*. Can be nested. |
+| Go to scene | Loads a scene with the player at x, y (**Pick** to click the spot). |
+| Wait | Pauses for a number of frames (60 = 1 second). |
+
+The player can't move while a script runs. The demo uses a "met elder" flag
+so the elder and the sign say something different once you've met, and a
+"saw pond" flag so the pond's trigger only speaks once.
 
 ## Hardware limits the editor follows
 
@@ -112,6 +133,7 @@ walls as in most top-down games. **Show solid** marks walls on the scene.
    d-pad, builds an NROM ROM.
 2. **Done:** solid tiles and collision; 16x16 player with walk animation.
 3. **Done:** several scenes with exits between them; text boxes and actors.
-4. Event blocks (drag-and-drop actions: show text, set flag, change scene).
+4. **Done:** event blocks (show text, flags, if, go to scene, wait) on
+   actors and triggers.
 5. UxROM mapper for bigger games; music via FamiTone2 or similar.
 6. In-browser emulator preview.

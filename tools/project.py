@@ -1,9 +1,9 @@
-"""Project file format for NES Studio (project.json, format 3).
+"""Project file format for NES Studio (project.json, format 4).
 
 A project is one JSON file:
 
   {
-    "format": 3,
+    "format": 4,
     "name": "Demo",
     "palettes": {
       "bg":     [[c0, c1, c2, c3], x4],   NES colour numbers 0x00-0x3F;
@@ -14,6 +14,7 @@ A project is one JSON file:
       "sprite": [tile, ...]    up to 256; each tile is 8 strings of 8 digits 0-3
     },
     "solid":  [BG tile numbers the player can't walk into],
+    "flags":  ["flag name", ...],   up to 64 on/off switches scripts can use
     "player": {"tile": first tile of the walk sheet, "palette"},
     "start":  {"scene": scene number, "x", "y"},
     "scenes": [
@@ -22,8 +23,9 @@ A project is one JSON file:
         "map":     30 rows x 32 BG tile numbers,
         "attrs":   15 rows x 16 BG palette numbers (one per 16x16 area),
         "sprites": [{"x", "y", "tile", "palette", "flipH", "flipV"}, ...],
-        "actors":  [{"x", "y", "tile", "palette", "text"}, ...],
-        "exits":   [{"x", "y", "w", "h", "to", "toX", "toY"}, ...]
+        "actors":   [{"x", "y", "tile", "palette", "script"}, ...],
+        "exits":    [{"x", "y", "w", "h", "to", "toX", "toY"}, ...],
+        "triggers": [{"x", "y", "w", "h", "script"}, ...]
       }
     ]
   }
@@ -33,7 +35,8 @@ side in the 16-wide tile grid: down 1, down 2, up 1, up 2, side 1, side 2
 (side faces right), so it covers tiles tile..tile+11 and tile+16..tile+27.
 
 Actors are 16x16 too (tiles tile, tile+1, tile+16, tile+17), are solid, and
-show their text when the player faces them and presses A.
+run their script when the player faces them and presses A. Triggers run
+theirs when the player steps into them. Scripts are described in script.py.
 
 Exits are rectangles in tiles (x, y, w, h). When the middle of the player's
 feet enters one, scene "to" loads with the player at pixel (toX, toY).
@@ -45,8 +48,9 @@ import json
 import re
 
 import font
+import script
 
-FORMAT = 3
+FORMAT = 4
 MAP_W, MAP_H = 32, 30
 ATTR_W, ATTR_H = 16, 15
 MAX_TILES = 256
@@ -55,7 +59,8 @@ MAX_SPRITES = 60          # OAM slots 0-3 belong to the player
 MAX_ACTORS = 8
 MAX_SCENES = 20           # each scene takes a little over 1 KB of PRG-ROM
 MAX_EXITS = 16
-MAX_TEXT = 1000
+MAX_TRIGGERS = 16
+MAX_FLAGS = script.MAX_FLAGS
 SHEET_W = 12              # player sheet width in tiles
 
 BLANK_TILE = ["00000000"] * 8
@@ -103,6 +108,14 @@ def upgrade(p):
         scene["exits"] = []
         p["scenes"] = [scene]
         p["format"] = 3
+    if p.get("format") == 3:
+        p["flags"] = []
+        for scene in p["scenes"]:
+            for a in scene["actors"]:
+                text = a.pop("text", "")
+                a["script"] = [{"type": "text", "text": text}] if text.strip() else []
+            scene["triggers"] = []
+        p["format"] = 4
     return p
 
 
@@ -116,7 +129,22 @@ def _player_pos(x, y, where):
     _int(y, 8, 223, where + ".y")
 
 
-def _validate_scene(s, i, scene_count):
+def _script(cmds, where, p):
+    try:
+        script.validate(cmds, where, len(p["flags"]), len(p["scenes"]))
+    except script.ScriptError as e:
+        raise ProjectError(str(e)) from None
+
+
+def _rect(r, where):
+    _int(r["x"], 0, MAP_W - 1, where + ".x")
+    _int(r["y"], 0, MAP_H - 1, where + ".y")
+    _int(r["w"], 1, MAP_W - r["x"], where + ".w")
+    _int(r["h"], 1, MAP_H - r["y"], where + ".h")
+
+
+def _validate_scene(s, i, p):
+    scene_count = len(p["scenes"])
     w = f"scenes[{i}]"
     if not isinstance(s.get("name"), str):
         raise ProjectError(f"{w}.name: expected text")
@@ -148,16 +176,16 @@ def _validate_scene(s, i, scene_count):
         if a["tile"] % 16 == 15 or a["tile"] + 17 >= MAX_TILES:
             raise ProjectError(f"{aw}.tile: a 16x16 actor needs tiles t, t+1, t+16, t+17")
         _int(a["palette"], 0, 3, aw + ".palette")
-        if not isinstance(a.get("text"), str) or len(a["text"]) > MAX_TEXT:
-            raise ProjectError(f"{aw}.text: expected text up to {MAX_TEXT} characters")
+        _script(a.get("script"), aw + ".script", p)
     for j, e in enumerate(_list(s.get("exits"), f"{w}.exits", MAX_EXITS)):
         ew = f"{w}.exits[{j}]"
-        _int(e["x"], 0, MAP_W - 1, ew + ".x")
-        _int(e["y"], 0, MAP_H - 1, ew + ".y")
-        _int(e["w"], 1, MAP_W - e["x"], ew + ".w")
-        _int(e["h"], 1, MAP_H - e["y"], ew + ".h")
+        _rect(e, ew)
         _int(e["to"], 0, scene_count - 1, ew + ".to")
         _player_pos(e["toX"], e["toY"], ew + ".to")
+    for j, t in enumerate(_list(s.get("triggers"), f"{w}.triggers", MAX_TRIGGERS)):
+        tw = f"{w}.triggers[{j}]"
+        _rect(t, tw)
+        _script(t.get("script"), tw + ".script", p)
 
 
 def validate(p):
@@ -179,6 +207,9 @@ def validate(p):
 
     for i, t in enumerate(_list(p.get("solid"), "solid", MAX_BG_TILES)):
         _int(t, 0, MAX_BG_TILES - 1, f"solid[{i}]")
+    for i, name in enumerate(_list(p.get("flags"), "flags", MAX_FLAGS)):
+        if not isinstance(name, str) or not name.strip():
+            raise ProjectError(f"flags[{i}]: a flag needs a name")
 
     pl = p["player"]
     _int(pl["palette"], 0, 3, "player.palette")
@@ -192,7 +223,7 @@ def validate(p):
     if not isinstance(scenes, list) or not 1 <= len(scenes) <= MAX_SCENES:
         raise ProjectError(f"scenes: need 1-{MAX_SCENES} scenes")
     for i, s in enumerate(scenes):
-        _validate_scene(s, i, len(scenes))
+        _validate_scene(s, i, p)
 
     st = p["start"]
     _int(st["scene"], 0, len(scenes) - 1, "start.scene")
@@ -278,7 +309,7 @@ SIGN = ["0000000000000000", "0111111111111110", "1222222222222221",
 def _blank_scene(name, fill):
     return {"name": name, "map": [[fill] * MAP_W for _ in range(MAP_H)],
             "attrs": [[0] * ATTR_W for _ in range(ATTR_H)],
-            "sprites": [], "actors": [], "exits": []}
+            "sprites": [], "actors": [], "exits": [], "triggers": []}
 
 
 def _walls(scene, door_top, door_bottom):
@@ -337,10 +368,23 @@ def default_project(name="Demo"):
         {"x": 64, "y": 96, "tile": 12, "palette": 1, "flipH": False, "flipV": False},
         {"x": 200, "y": 64, "tile": 12, "palette": 1, "flipH": False, "flipV": False},
     ]
+    met_elder, saw_pond = 0, 1                 # flag numbers
     garden["actors"] = [{
         "x": 72, "y": 40, "tile": 34, "palette": 3,
-        "text": "THE GARDEN\n\nThe house is through the gap in the north wall. "
-                "Please do not swim in the pond!",
+        "script": [{
+            "type": "if", "flag": met_elder,
+            "then": [{"type": "text", "text": "THE GARDEN\n\nThe elder says: mind the pond!"}],
+            "else": [{"type": "text", "text": "THE GARDEN\n\nThe house is through the gap in "
+                                              "the north wall. Someone lives there."}],
+        }],
+    }]
+    garden["triggers"] = [{
+        "x": 18, "y": 16, "w": 11, "h": 9,
+        "script": [{
+            "type": "if", "flag": saw_pond, "then": [],
+            "else": [{"type": "text", "text": "The water looks cold and deep. Best not to swim."},
+                     {"type": "setFlag", "flag": saw_pond}],
+        }],
     }]
     garden["exits"] = [{"x": 14, "y": 2, "w": 4, "h": 2, "to": 1, "toX": 120, "toY": 180}]
 
@@ -349,9 +393,16 @@ def default_project(name="Demo"):
     house["attrs"] = [[1] * ATTR_W for _ in range(ATTR_H)]
     house["actors"] = [{
         "x": 120, "y": 96, "tile": 32, "palette": 2,
-        "text": "Ah, a visitor! Not many people find their way in here.\n\n"
-                "This house is made with NES Studio. Press A to talk to people "
-                "and walk through gaps in the walls to change scene.",
+        "script": [{
+            "type": "if", "flag": met_elder,
+            "then": [{"type": "text", "text": "Back again? The garden is lovely this time "
+                                              "of year."}],
+            "else": [{"type": "text", "text": "Ah, a visitor! Not many people find their way "
+                                              "in here.\n\nThis house is made with NES Studio. "
+                                              "Press A to talk to people and walk through gaps "
+                                              "in the walls to change scene."},
+                     {"type": "setFlag", "flag": met_elder}],
+        }],
     }]
     house["exits"] = [{"x": 14, "y": 26, "w": 4, "h": 2, "to": 0, "toX": 120, "toY": 40}]
 
@@ -370,6 +421,7 @@ def default_project(name="Demo"):
         },
         "tiles": {"bg": bg, "sprite": sprite},
         "solid": [2, 3],                        # brick and water
+        "flags": ["met elder", "saw pond"],
         "player": {"tile": 0, "palette": 0},
         "start": {"scene": 0, "x": 120, "y": 112},
         "scenes": [garden, house],

@@ -4,8 +4,8 @@
 
 Steps: validate the project, write the engine's data into build/gen (CHR,
 palette, solid table, one nametable per scene, and scenes.inc describing
-scenes, sprites, actors, exits and text), then assemble engine/main.s with
-ca65 and link it with ld65 using engine/nrom.cfg.
+scenes, sprites, actors, exits, triggers, compiled scripts and text), then
+assemble engine/main.s with ca65 and link it with ld65 using engine/nrom.cfg.
 """
 
 import os
@@ -16,6 +16,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import font  # noqa: E402
 import project as proj  # noqa: E402
+import script  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENGINE = os.path.join(ROOT, "engine")
@@ -104,6 +105,15 @@ def encode_exits(scene):
     return bytes(out)
 
 
+def encode_triggers(scene, labels):
+    """ca65 lines for a scene's trigger table; labels name each script."""
+    out = [f"    .byte {len(scene['triggers'])}"]
+    for t, label in zip(scene["triggers"], labels):
+        out.append(f"    .byte {t['x']}, {t['y']}, {t['x'] + t['w'] - 1}, {t['y'] + t['h'] - 1}")
+        out.append(f"    .word {label}")
+    return out
+
+
 def encode_solid(p):
     table = bytearray(256)
     for t in p["solid"]:
@@ -136,25 +146,37 @@ def exit_at(scene, x, y):
     return None
 
 
+def _arrival(p, where, scene_no, x, y, out):
+    dest = p["scenes"][scene_no]
+    if player_blocked(p, dest, x, y):
+        out.append(f"{where} puts the player on a solid tile or actor in '{dest['name']}'")
+    if exit_at(dest, x, y):
+        out.append(f"{where} puts the player inside another exit in '{dest['name']}'")
+
+
+def _script_warnings(p, cmds, where, out):
+    for c in script.walk(cmds):
+        if c["type"] == "text":
+            bad = font.unknown_chars(c["text"])
+            if bad:
+                out.append(f"{where}: no font tiles for {' '.join(bad)} (shown as spaces)")
+        elif c["type"] == "scene":
+            _arrival(p, f"{where}'s 'go to scene'", c["scene"], c["x"], c["y"], out)
+
+
 def warnings(p):
     out = []
     scenes = p["scenes"]
     st = p["start"]
     if player_blocked(p, scenes[st["scene"]], st["x"], st["y"]):
         out.append("the player starts on a solid tile or an actor and may be stuck")
-    for i, s in enumerate(scenes):
+    for s in scenes:
         for j, e in enumerate(s["exits"]):
-            dest = scenes[e["to"]]
-            where = f"scene '{s['name']}' exit {j + 1}"
-            if player_blocked(p, dest, e["toX"], e["toY"]):
-                out.append(f"{where} puts the player on a solid tile or actor in '{dest['name']}'")
-            if exit_at(dest, e["toX"], e["toY"]):
-                out.append(f"{where} puts the player inside another exit in '{dest['name']}'")
+            _arrival(p, f"scene '{s['name']}' exit {j + 1}", e["to"], e["toX"], e["toY"], out)
         for j, a in enumerate(s["actors"]):
-            bad = font.unknown_chars(a["text"])
-            if bad:
-                out.append(f"scene '{s['name']}' actor {j + 1}: no font tiles for "
-                           f"{' '.join(bad)} (shown as spaces)")
+            _script_warnings(p, a["script"], f"scene '{s['name']}' actor {j + 1}", out)
+        for j, t in enumerate(s["triggers"]):
+            _script_warnings(p, t["script"], f"scene '{s['name']}' trigger {j + 1}", out)
     return out
 
 
@@ -179,11 +201,13 @@ def scenes_inc(p):
         f"PLAYER_ATTR = {pl['palette']}",
         "",
     ]
-    for table, label in (("nt", "nt"), ("spr", "spr"), ("act", "act"), ("exit", "exit")):
+    for table, label in (("nt", "nt"), ("spr", "spr"), ("act", "act"), ("exit", "exit"),
+                         ("trig", "trig")):
         names = ", ".join(f"scene{i}_{label}" for i in range(n))
         out.append(f"scene_{table}_lo: .lobytes {names}")
         out.append(f"scene_{table}_hi: .hibytes {names}")
     out.append("")
+    texts = []
     for i, s in enumerate(p["scenes"]):
         out.append(f"; scene {i}: {s['name']}")
         out.append(f'scene{i}_nt: .incbin "scene{i}.nt"')
@@ -193,13 +217,20 @@ def scenes_inc(p):
         out.append(f"    .byte {len(s['actors'])}")
         for j, a in enumerate(s["actors"]):
             out.append(f"    .byte {a['x']}, {a['y']}, {a['tile']}, {sprite_attr(a)}")
-            out.append(f"    .word scene{i}_text{j}")
+            out.append(f"    .word scene{i}_actor{j}")
         out.append(f"scene{i}_exit:")
         out.append(_bytes_asm(encode_exits(s)))
+        out.append(f"scene{i}_trig:")
+        out.extend(encode_triggers(s, [f"scene{i}_trigger{j}" for j in range(len(s["triggers"]))]))
         for j, a in enumerate(s["actors"]):
-            out.append(f"scene{i}_text{j}:")
-            out.append(_bytes_asm(font.encode_text(a["text"])))
+            out.extend(script.compile_script(a["script"], f"scene{i}_actor{j}", texts))
+        for j, t in enumerate(s["triggers"]):
+            out.extend(script.compile_script(t["script"], f"scene{i}_trigger{j}", texts))
         out.append("")
+    out.append("; text boxes")
+    for label, data in texts:
+        out.append(f"{label}:")
+        out.append(_bytes_asm(data))
     return "\n".join(out) + "\n"
 
 

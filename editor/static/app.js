@@ -1,5 +1,6 @@
 "use strict";
-// NES Studio editor: scenes, tiles, palettes, sprites, actors, exits. Plain JS, no build step.
+// NES Studio editor: scenes, tiles, palettes, sprites, actors, exits, triggers
+// and their scripts (blocks.js). Plain JS, no build step.
 
 const NES_RGB = [
   "#626262","#001fb2","#2404c8","#5200b2","#730076","#800024","#730b00","#522800",
@@ -13,7 +14,7 @@ const NES_RGB = [
 ];
 const MAP_W = 32, MAP_H = 30, SCALE = 2, MAX_SPRITES = 60, SHEET_W = 12;
 const MAX_BG_TILES = 192;   // BG tiles 192-255 hold the text-box font
-const MAX_ACTORS = 8, MAX_EXITS = 16, MAX_SCENES = 20, MAX_TEXT = 1000;
+const MAX_ACTORS = 8, MAX_EXITS = 16, MAX_TRIGGERS = 16, MAX_SCENES = 20, MAX_TEXT = 1000;
 const FONT_CHARS = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,!?'-:()\"/";
 // player sheet: 2x2-tile frames, 2 tiles apart: down, down, up, up, side, side
 const FACES = [{ name: "down", off: 0 }, { name: "up", off: 4 }, { name: "right", off: 8 }, { name: "left", off: 8, flip: true }];
@@ -30,9 +31,9 @@ const ui = {
   mode: "tiles",
   big: false,           // pixel editor shows 2x2 tiles
   scene: 0,             // scene being edited
-  sel: null,            // {kind: "actor" | "exit", i}
-  drag: null,           // actor being moved, or exit being drawn
-  picking: null,        // {from scene, exit index} while choosing an exit's arrival spot
+  sel: null,            // {kind: "actor" | "exit" | "trigger", i}
+  drag: null,           // actor being moved, or exit/trigger being drawn
+  picking: null,        // {back: {scene, sel}, set(x, y)} while choosing an arrival spot
 };
 
 const cur = () => P.scenes[ui.scene];
@@ -140,7 +141,17 @@ function drawScene() {
     ctx.fillStyle = "#fff";
     ctx.fillText("from " + from.name, e.toX * SCALE, e.toY * SCALE - 3);
   }));
-  if (ui.drag && ui.drag.kind === "newexit") {
+  ctx.font = "bold 11px system-ui, sans-serif";
+  s.triggers.forEach((t, i) => {
+    const sel = ui.sel && ui.sel.kind === "trigger" && ui.sel.i === i;
+    ctx.fillStyle = "rgba(255,160,40,.25)";
+    ctx.fillRect(t.x * 16, t.y * 16, t.w * 16, t.h * 16);
+    ctx.strokeStyle = sel ? "#fff" : "rgba(255,180,80,.9)";
+    ctx.strokeRect(t.x * 16 + .5, t.y * 16 + .5, t.w * 16 - 1, t.h * 16 - 1);
+    ctx.fillStyle = "#fff";
+    ctx.fillText(`trigger ${i + 1}`, t.x * 16 + 3, t.y * 16 + 12);
+  });
+  if (ui.drag && (ui.drag.kind === "newexit" || ui.drag.kind === "newtrigger")) {
     const r = exitRect(ui.drag);
     ctx.strokeStyle = "#fff";
     ctx.strokeRect(r.x * 16 + .5, r.y * 16 + .5, r.w * 16 - 1, r.h * 16 - 1);
@@ -335,8 +346,10 @@ function actorAt(px, py) {
   return -1;
 }
 
-function exitAt(tx, ty) {
-  const list = cur().exits;
+function triggerAt(tx, ty) { return rectAt(cur().triggers, tx, ty); }
+function exitAt(tx, ty) { return rectAt(cur().exits, tx, ty); }
+
+function rectAt(list, tx, ty) {
   for (let i = list.length - 1; i >= 0; i--) {
     const e = list[i];
     if (tx >= e.x && tx < e.x + e.w && ty >= e.y && ty < e.y + e.h) return i;
@@ -361,15 +374,13 @@ function sceneEdit(e, first) {
   if (tx < 0 || ty < 0 || tx >= MAP_W || ty >= MAP_H) return;
   const s = cur();
   const right = e.buttons === 2 || e.button === 2;
-  if (ui.picking) {                    // choosing where an exit arrives
+  if (ui.picking) {                    // choosing where the player arrives
     if (!first) return;
     const pk = ui.picking;
-    const ex = P.scenes[pk.scene].exits[pk.i];
-    ex.toX = clamp(px - 8, 0, 240);
-    ex.toY = clamp(py - 8, 8, 223);
+    pk.set(clamp(px - 8, 0, 240), clamp(py - 8, 8, 223));
     ui.picking = null;
-    ui.scene = pk.scene;
-    ui.sel = { kind: "exit", i: pk.i };
+    ui.scene = pk.back.scene;
+    ui.sel = pk.back.sel;
     markDirty(); redraw();
     setStatus("arrival spot set");
     return;
@@ -429,10 +440,12 @@ function sceneEdit(e, first) {
         return setStatus("no sprite slots left for another actor");
       if (ui.tile.sprite % 16 === 15) return setStatus("an actor's tile can't be in the last column");
       s.actors.push({ x: clamp(px - 8, 0, 240), y: clamp(py - 8, 8, 223),
-                      tile: ui.tile.sprite, palette: ui.pal.sprite, text: "" });
+                      tile: ui.tile.sprite, palette: ui.pal.sprite,
+                      script: [{ type: "text", text: "" }] });
       ui.sel = { kind: "actor", i: s.actors.length - 1 };
       markDirty(); redraw();
-      $("actortext") && $("actortext").focus();
+      const ta = document.querySelector("#inspector textarea");
+      if (ta) ta.focus();
       break;
     }
     case "exits": {
@@ -451,6 +464,22 @@ function sceneEdit(e, first) {
       drawScene();
       break;
     }
+    case "triggers": {
+      if (!first) {
+        if (ui.drag && ui.drag.kind === "newtrigger") { ui.drag.x1 = tx; ui.drag.y1 = ty; drawScene(); }
+        return;
+      }
+      const hit = triggerAt(tx, ty);
+      if (right) {
+        if (hit >= 0) { s.triggers.splice(hit, 1); ui.sel = null; markDirty(); redraw(); }
+        return;
+      }
+      if (hit >= 0) { ui.sel = { kind: "trigger", i: hit }; redraw(); return; }
+      if (s.triggers.length >= MAX_TRIGGERS) return setStatus(`at most ${MAX_TRIGGERS} triggers in a scene`);
+      ui.drag = { kind: "newtrigger", x0: tx, y0: ty, x1: tx, y1: ty };
+      drawScene();
+      break;
+    }
   }
 }
 
@@ -459,7 +488,8 @@ const MODE_HINTS = {
   attrs: "Left-drag sets the selected BG palette for each 16x16 area. Right-click picks one.",
   sprites: "Left-click places the selected sprite tile and palette. Right-click removes a sprite.",
   player: "Left-click sets where the game starts, in this scene. The selected sprite tile is the first tile of the player's 16x16 walk sheet (yellow box in the sprite tiles); the small box is the hitbox.",
-  actors: "Left-click empty ground to add an actor (16x16, using the selected sprite tile as its top-left). Click an actor to select and drag it, right-click to remove. Players talk to actors by facing them and pressing A.",
+  actors: "Left-click empty ground to add an actor (16x16, using the selected sprite tile as its top-left). Click an actor to select and drag it, right-click to remove. An actor's script runs when the player faces it and presses A.",
+  triggers: "Drag a rectangle to make a trigger. Its script runs each time the middle of the player's feet steps into it. Click to select, right-click to remove.",
   exits: "Drag a rectangle to make an exit. Click an exit to set where it leads, right-click to remove. The exit fires when the middle of the player's feet enters it.",
 };
 
@@ -467,14 +497,21 @@ const MODE_HINTS = {
 function endDrag() {
   const d = ui.drag;
   ui.drag = null;
-  if (!d || d.kind !== "newexit") return;
-  const r = exitRect(d);
+  if (!d) return;
   const s = cur();
-  const to = P.scenes.length > 1 ? (ui.scene + 1) % P.scenes.length : ui.scene;
-  s.exits.push({ ...r, to, toX: 120, toY: 112 });
-  ui.sel = { kind: "exit", i: s.exits.length - 1 };
+  if (d.kind === "newexit") {
+    const to = P.scenes.length > 1 ? (ui.scene + 1) % P.scenes.length : ui.scene;
+    s.exits.push({ ...exitRect(d), to, toX: 120, toY: 112 });
+    ui.sel = { kind: "exit", i: s.exits.length - 1 };
+    setStatus("exit added: choose where it leads below");
+  } else if (d.kind === "newtrigger") {
+    s.triggers.push({ ...exitRect(d), script: [{ type: "text", text: "" }] });
+    ui.sel = { kind: "trigger", i: s.triggers.length - 1 };
+    setStatus("trigger added: build its script below");
+  } else {
+    return;
+  }
   markDirty(); redraw();
-  setStatus("exit added: choose where it leads below");
 }
 
 // ---------------------------------------------------------------- scenes
@@ -483,7 +520,7 @@ function newScene(name) {
   return {
     name, map: Array.from({ length: MAP_H }, () => Array(MAP_W).fill(0)),
     attrs: Array.from({ length: 15 }, () => Array(16).fill(0)),
-    sprites: [], actors: [], exits: [],
+    sprites: [], actors: [], exits: [], triggers: [],
   };
 }
 
@@ -523,16 +560,28 @@ function renameScene() {
   markDirty(); redraw();
 }
 
+// Remove "go to scene" blocks for a deleted scene and renumber the rest.
+function dropSceneRefs(cmds, gone) {
+  return cmds.filter((c) => !(c.type === "scene" && c.scene === gone)).map((c) => {
+    if (c.type === "scene" && c.scene > gone) c.scene--;
+    if (c.type === "if") { c.then = dropSceneRefs(c.then, gone); c.else = dropSceneRefs(c.else, gone); }
+    return c;
+  });
+}
+
 function deleteScene() {
   if (P.scenes.length === 1) return setStatus("a project needs at least one scene");
   const gone = ui.scene;
   const leadIn = P.scenes.reduce((n, s, i) => n + (i === gone ? 0 : s.exits.filter((e) => e.to === gone).length), 0);
-  const msg = `Delete scene "${cur().name}"?` + (leadIn ? ` ${leadIn} exit(s) leading here will be removed too.` : "");
+  const msg = `Delete scene "${cur().name}"?` +
+    (leadIn ? ` ${leadIn} exit(s) leading here will be removed too.` : "") +
+    ' Any "go to scene" blocks leading here are removed as well.';
   if (!confirm(msg)) return;
   P.scenes.splice(gone, 1);
   for (const s of P.scenes) {
     s.exits = s.exits.filter((e) => e.to !== gone);
     for (const e of s.exits) if (e.to > gone) e.to--;
+    for (const holder of [...s.actors, ...s.triggers]) holder.script = dropSceneRefs(holder.script, gone);
   }
   if (P.start.scene === gone) P.start = { scene: 0, x: 120, y: 112 };
   else if (P.start.scene > gone) P.start.scene--;
@@ -563,10 +612,9 @@ function buildInspector() {
       <div class="row">x ${a.x}, y ${a.y} &middot; tile ${a.tile} &middot; palette SP${a.palette}
         <button id="actorlook">Use selected tile + palette</button>
         <button id="actordel" class="danger">Delete</button></div>
-      <label class="block">What they say
-        <textarea id="actortext" rows="4" maxlength="${MAX_TEXT}">${esc(a.text)}</textarea></label>
-      <p class="hint" id="actornote">${esc(textNotes(a.text))}</p>`;
-    $("actortext").oninput = (e) => { a.text = e.target.value; $("actornote").textContent = textNotes(a.text); markDirty(); };
+      <h3>Script: runs when the player talks to them</h3>
+      <div id="script"></div>`;
+    renderScript($("script"), a.script, scriptEnv());
     $("actordel").onclick = () => { s.actors.splice(sel.i, 1); ui.sel = null; markDirty(); redraw(); };
     $("actorlook").onclick = () => {
       if (ui.tile.sprite % 16 === 15) return setStatus("an actor's tile can't be in the last column");
@@ -586,16 +634,41 @@ function buildInspector() {
         <button id="exitdel" class="danger">Delete</button></div>`;
     $("exitto").onchange = (ev) => { e.to = +ev.target.value; markDirty(); redraw(); };
     $("exitdel").onclick = () => { s.exits.splice(sel.i, 1); ui.sel = null; markDirty(); redraw(); };
-    $("exitpick").onclick = () => {
-      ui.picking = { scene: ui.scene, i: sel.i };
-      ui.scene = e.to;
-      ui.sel = null;
-      redraw();
-      setStatus(`click in "${P.scenes[e.to].name}" where the player should arrive`);
-    };
+    $("exitpick").onclick = () => startPicking(e.to, (x, y) => { e.toX = x; e.toY = y; });
+    return;
+  }
+  if (sel && sel.kind === "trigger" && s.triggers[sel.i]) {
+    const t = s.triggers[sel.i];
+    box.innerHTML = `
+      <h2>Trigger ${sel.i + 1}</h2>
+      <div class="row">tiles ${t.x},${t.y}, ${t.w}x${t.h}
+        <button id="trigdel" class="danger">Delete</button></div>
+      <h3>Script: runs when the player steps in</h3>
+      <div id="script"></div>`;
+    renderScript($("script"), t.script, scriptEnv());
+    $("trigdel").onclick = () => { s.triggers.splice(sel.i, 1); ui.sel = null; markDirty(); redraw(); };
     return;
   }
   box.innerHTML = "";
+}
+
+// Switch to a scene and let the next click set an arrival spot.
+function startPicking(sceneNo, set) {
+  ui.picking = { back: { scene: ui.scene, sel: ui.sel }, set };
+  ui.scene = sceneNo;
+  ui.sel = null;
+  redraw();
+  setStatus(`click in "${P.scenes[sceneNo].name}" where the player should arrive`);
+}
+
+function scriptEnv() {
+  return {
+    flags: () => P.flags,
+    scenes: () => P.scenes,
+    textNotes,
+    changed: (rebuild) => { markDirty(); if (rebuild) buildInspector(); },
+    pickSpot: (cmd) => startPicking(cmd.scene, (x, y) => { cmd.x = x; cmd.y = y; }),
+  };
 }
 
 function wire() {
@@ -611,7 +684,7 @@ function wire() {
   $("cancelpick").onclick = () => {
     const pk = ui.picking;
     ui.picking = null;
-    if (pk) { ui.scene = pk.scene; ui.sel = { kind: "exit", i: pk.i }; }
+    if (pk) { ui.scene = pk.back.scene; ui.sel = pk.back.sel; }
     redraw();
   };
 

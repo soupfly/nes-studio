@@ -3,7 +3,8 @@
 -- Writes boot_test.txt (PASS/FAIL lines), boot_test.png (the end) and
 -- boot_test_text.png (the elder's text box), then exits.
 -- Zero page: $00 nmi_count, $02 player_x, $03 player_y, $04 facing,
--- $05 scene, $06 text box open. OAM is at $0200; the player is slots 0-3.
+-- $05 scene, $06 text box open, $07 current trigger.
+-- OAM is at $0200; the player is slots 0-3.
 local out = os.getenv("BOOT_TEST_OUT") or "boot_test"
 local results, all_ok = {}, true
 
@@ -26,6 +27,10 @@ end
 
 local function rd(a) return memory.readbyte(a) end
 local function pos() return string.format("scene %d x %d y %d", rd(0x05), rd(0x02), rd(0x03)) end
+local row22 = 0x2000 + 22 * 32
+local function box_text()          -- first characters of the text box's first line
+  return string.format("%02X %02X", ppu.readbyte(row22 + 2), ppu.readbyte(row22 + 3))
+end
 
 emu.speedmode("maximum")
 hold({}, 30)
@@ -42,7 +47,6 @@ check("elder blocks the way", rd(0x02) == 120 and rd(0x03) == 104, pos() .. ", w
 -- talk: the box opens and shows the first page
 hold({ A = true }, 2)
 hold({}, 25)
-local row22 = 0x2000 + 22 * 32
 check("A opens a text box", rd(0x06) ~= 0, "in_text " .. rd(0x06))
 check("text box shows the text", ppu.readbyte(row22 + 2) == 0xC1 and ppu.readbyte(row22 + 3) == 0xC8,
       string.format("row 22 starts %02X %02X, want C1 C8 (AH)", ppu.readbyte(row22 + 2), ppu.readbyte(row22 + 3)))
@@ -57,6 +61,14 @@ check("text box still open before the last page", rd(0x06) ~= 0, "in_text " .. r
 press_a()                                  -- close
 check("last A closes the box", rd(0x06) == 0, "in_text " .. rd(0x06))
 check("scene is put back", ppu.readbyte(row22 + 2) == 6, string.format("row 22 col 2 tile %d, want 6", ppu.readbyte(row22 + 2)))
+
+-- talking again takes the other branch of the elder's "if met elder" block
+hold({ A = true }, 2)
+hold({}, 25)
+check("flag changes what the elder says", rd(0x06) ~= 0 and box_text() == "C2 C1",
+      "text starts " .. box_text() .. ", want C2 C1 (BA)")
+press_a()
+check("one-page text closes on A", rd(0x06) == 0, "in_text " .. rd(0x06))
 
 -- back out through the door in the south wall
 hold({ down = true }, 100)
@@ -74,11 +86,19 @@ hold({ down = true }, 200)           -- bottom wall starts at y = 208
 check("walks down and stops at the wall", rd(0x03) == 192, pos())
 
 hold({ up = true }, 20)              -- feet now level with the pond
-hold({ left = true }, 4)
+hold({ left = true }, 3)
 check("left mirrors the sprite", rd(0x04) == 3 and math.floor(rd(0x0202) / 64) % 2 == 1,
       string.format("facing %d attr %02X", rd(0x04), rd(0x0202)))
+hold({ left = true }, 30)            -- steps into the pond trigger at x 223
+check("pond trigger shows its text", rd(0x06) ~= 0 and rd(0x02) == 223 and box_text() == "D4 C8",
+      pos() .. ", text starts " .. box_text() .. ", want x 223 and D4 C8 (TH)")
+press_a()
 hold({ left = true }, 120)           -- pond spans x 160-223, y 144-191
 check("pond blocks the way", rd(0x02) == 221, pos() .. ", want x 221")
+hold({ right = true }, 20)
+hold({ left = true }, 30)
+check("pond trigger only speaks once", rd(0x06) == 0 and rd(0x07) ~= 0 and rd(0x02) == 221,
+      pos() .. string.format(", in_text %d trigger %d", rd(0x06), rd(0x07)))
 
 emu.speedmode("normal")
 gui.savescreenshotas(out .. ".png")
