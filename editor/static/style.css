@@ -131,3 +131,17 @@ header button, header a, header label { white-space: nowrap; }
 .arrival canvas { flex: none; image-rendering: pixelated; border-radius: 3px; }
 .arrival .hint { margin: 0; }
 @media (max-width: 640px) { .arrival { flex-wrap: wrap; } }
+.browser { border: 1px solid #3a3e47; border-radius: 6px; padding: 8px 10px; display: grid; gap: 6px; }
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; font-size: 13px; }
+.crumbs .crumb { background: none; color: #9aa3b2; padding: 1px 4px; border-radius: 3px; }
+.crumbs .crumb:hover { background: #33415e; color: #fff; }
+.crumbs .crumb.last { color: #e6e6e6; font-weight: 600; }
+.crumbs .sep { color: #5d6573; }
+.plist.folders { max-height: 260px; overflow-y: auto; margin: 0; }
+.plist.folders li { align-items: center; }
+.plist.folders li.empty { color: #8a92a0; cursor: default; }
+.plist.folders li.empty:hover { background: none; }
+.plist.folders .ficon { color: #6f7684; width: 14px; }
+.plist.folders li.project .ficon { color: #3d5afe; }
+.plist.folders li.folder .pname { font-weight: normal; }
+.here-project { background: #23262c; border-radius: 4px; padding: 4px 8px; }

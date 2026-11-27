@@ -9,6 +9,7 @@ Serves the editor page on http://127.0.0.1:8765 and a small JSON API:
   GET  /api/rom       download build/game.nes
   POST /api/run       open the ROM in an installed emulator
   GET  /api/projects  projects in the projects folder, recent ones, the open one
+  GET  /api/browse    ?path=FOLDER: the folders in it, marking NES Studio projects
   POST /api/open      {"path"}: switch to another project folder
   POST /api/new       {"name"}: make a starter project in the projects folder
   POST /api/saveas    {"name", "project"}: save this project as a new one
@@ -98,6 +99,15 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path == "/api/projects":
             return self.send_json(self.workspace.listing())
+        if path == "/api/browse":
+            if not self.local_only():          # folder names are private: same page only
+                return
+            from urllib.parse import parse_qs, urlsplit
+            where = parse_qs(urlsplit(self.path).query).get("path", [None])[0]
+            try:
+                return self.send_json(ws.browse(where, start=self.workspace.root))
+            except ws.WorkspaceError as e:
+                return self.send_json({"error": str(e)}, 400)
         if path == "/api/project":
             try:   # loading upgrades older project formats
                 return self.send_json(proj.load(self.project_path()))

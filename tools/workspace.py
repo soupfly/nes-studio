@@ -122,3 +122,34 @@ class Workspace:
         self.current = path
         self._remember(path)
         return path
+
+
+MAX_LISTED = 500
+
+
+def browse(path=None, start=None):
+    """The folders inside `path` (default: `start`), for the Open window.
+
+    Returns {"path", "parent", "home", "project" (the folder's own project
+    name, or None), "folders": [{"name", "path", "project"}], "more"}.
+    Hidden folders (starting with a dot) are left out.
+    """
+    path = os.path.abspath(os.path.expanduser(path or start or "~"))
+    if not os.path.isdir(path):
+        raise WorkspaceError(f"there's no folder {path}")
+    try:
+        names = sorted(os.listdir(path), key=str.lower)
+    except OSError as e:
+        raise WorkspaceError(f"can't look inside {path}: {e.strerror or e}") from None
+    folders = []
+    for name in names:
+        full = os.path.join(path, name)
+        if name.startswith(".") or not os.path.isdir(full):
+            continue
+        info = _summary(full)
+        folders.append({"name": name, "path": full, "project": info["name"] if info else None})
+    own = _summary(path)
+    parent = os.path.dirname(path)
+    return {"path": path, "parent": parent if parent != path else None,
+            "home": os.path.expanduser("~"), "project": own["name"] if own else None,
+            "folders": folders[:MAX_LISTED], "more": max(0, len(folders) - MAX_LISTED)}

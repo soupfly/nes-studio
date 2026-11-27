@@ -36,7 +36,9 @@ builds `projects/demo/build/game.nes`; **Run in FCEUX** opens it there.
 
 **Projects:** each project is a folder with one `project.json` in it.
 **Save** (or Ctrl+S) writes it. The **Project** menu opens another project
-(from the list, or by typing any folder), makes a new one, or saves a copy
+(from the recent list, or by browsing your folders: click a folder to go
+in, **Up**/**Home** to move around, and **Open** next to any folder that is
+a project; you can also type a path), makes a new one, or saves a copy
 under a new name (**Save as**), without restarting the server. New projects
 go in `projects/` here; start the server with `--projects FOLDER` to use
 another folder. Recently opened projects are remembered in

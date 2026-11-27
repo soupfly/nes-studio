@@ -72,5 +72,29 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(self.w.current, self.demo)
 
 
+class BrowseTests(unittest.TestCase):
+    def test_lists_folders_and_marks_projects(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "Games", "castle"))
+            os.makedirs(os.path.join(d, "Games", "notes"))
+            os.makedirs(os.path.join(d, "Games", ".hidden"))
+            open(os.path.join(d, "Games", "readme.txt"), "w").close()
+            project.save(project.default_project("Castle"), os.path.join(d, "Games", "castle", "project.json"))
+            info = workspace.browse(os.path.join(d, "Games"))
+            self.assertEqual([f["name"] for f in info["folders"]], ["castle", "notes"])
+            self.assertEqual([f["project"] for f in info["folders"]], ["Castle", None])
+            self.assertEqual(info["parent"], d)
+            self.assertIsNone(info["project"])
+            inside = workspace.browse(os.path.join(d, "Games", "castle"))
+            self.assertEqual(inside["project"], "Castle")
+
+    def test_starts_in_the_given_folder_and_refuses_missing_ones(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(workspace.browse(None, start=d)["path"], d)
+            with self.assertRaises(workspace.WorkspaceError):
+                workspace.browse(os.path.join(d, "nope"))
+            self.assertIsNone(workspace.browse("/")["parent"])
+
+
 if __name__ == "__main__":
     unittest.main()
