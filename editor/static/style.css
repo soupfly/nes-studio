@@ -127,3 +127,7 @@ header button, header a, header label { white-space: nowrap; }
 .animrow input[type=number], #tileanim input[type=number] { width: 52px; background: #121317; color: #e6e6e6; border: 1px solid #3a3e47; border-radius: 4px; padding: 2px 4px; }
 .framebase { display: inline-block; min-width: 36px; text-align: center; color: #9aa3b2; }
 #tileanim .row { margin: 4px 0; }
+.arrival { align-items: flex-start; flex-wrap: nowrap; }
+.arrival canvas { flex: none; image-rendering: pixelated; border-radius: 3px; }
+.arrival .hint { margin: 0; }
+@media (max-width: 640px) { .arrival { flex-wrap: wrap; } }

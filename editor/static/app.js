@@ -435,12 +435,13 @@ function sceneEdit(e, first) {
   if (ui.picking) {                    // choosing where the player arrives
     if (!first) return;
     const pk = ui.picking;
-    pk.set(clamp(px - 8, 0, lim.maxX), clamp(py - 8, 8, lim.maxY));
+    const ax = clamp(px - 8, 0, lim.maxX), ay = clamp(py - 8, 8, lim.maxY), where = s.name;
+    pk.set(ax, ay);
     ui.picking = null;
     ui.scene = pk.back.scene;
     ui.sel = pk.back.sel;
     markDirty(); redraw();
-    setStatus("arrival spot set");
+    setStatus(`arrival spot set: ${where}, x ${ax}, y ${ay}`);
     return;
   }
   switch (ui.mode) {
@@ -913,10 +914,21 @@ function buildInspector() {
       <h2>Exit ${sel.i + 1}</h2>
       <div class="row">tiles ${e.x},${e.y}, ${e.w}x${e.h}
         <label>leads to <select id="exitto">${opts}</select></label>
-        <span>arriving at x ${e.toX}, y ${e.toY}</span>
         <button id="exitpick">Pick arrival spot</button>
-        <button id="exitdel" class="danger">Delete</button></div>`;
-    $("exitto").onchange = (ev) => { e.to = +ev.target.value; markDirty(); redraw(); };
+        <button id="exitdel" class="danger">Delete</button></div>
+      <div class="row arrival">
+        <canvas id="exitprev" width="192" height="160"></canvas>
+        <p class="hint">The player arrives in <b>${esc(P.scenes[e.to].name)}</b> at x ${e.toX}, y ${e.toY}
+          (the yellow box). <b>Pick arrival spot</b> opens that scene: click where they should
+          appear and you come back here.</p></div>`;
+    drawArrival($("exitprev"), e.to, e.toX, e.toY);
+    $("exitto").onchange = (ev) => {
+      e.to = +ev.target.value;
+      const l = limits(P.scenes[e.to]);         // keep the spot inside the new scene
+      e.toX = clamp(e.toX, 0, l.maxX);
+      e.toY = clamp(e.toY, 8, l.maxY);
+      markDirty(); redraw();
+    };
     $("exitdel").onclick = () => { s.exits.splice(sel.i, 1); ui.sel = null; markDirty(); redraw(); };
     $("exitpick").onclick = () => startPicking(e.to, (x, y) => { e.toX = x; e.toY = y; });
     return;
@@ -1002,6 +1014,24 @@ function dropActorRefs(cmds, gone) {
     if (c.type === "choice") c.options.forEach((o) => { o.then = dropActorRefs(o.then, gone); });
     return c;
   });
+}
+
+// A small picture of scene `sceneNo` around (x, y), with the player there.
+function drawArrival(c, sceneNo, x, y) {
+  const sc = P.scenes[sceneNo], g = c.getContext("2d");
+  const W = sceneW(sc), H = sceneH(sc), cols = c.width / 16, rows = c.height / 16;
+  const left = clamp(Math.floor((x + 8) / 8) - Math.floor(cols / 2), 0, Math.max(0, W - cols));
+  const top = clamp(Math.floor((y + 8) / 8) - Math.floor(rows / 2), 0, Math.max(0, H - rows));
+  g.fillStyle = "#000";
+  g.fillRect(0, 0, c.width, c.height);
+  for (let ty = 0; ty < rows && top + ty < H; ty++)
+    for (let tx = 0; tx < cols && left + tx < W; tx++)
+      drawTile(g, "bg", sc.map[top + ty][left + tx], sc.attrs[(top + ty) >> 1][(left + tx) >> 1], tx * 16, ty * 16, 2);
+  const sx = (x - left * 8) * 2, sy = (y - top * 8) * 2;
+  if (sheetOk(P.player.tile)) drawMeta(g, P.player.tile, P.player.palette, sx, sy, 2, false);
+  g.strokeStyle = "#ffeb3b";
+  g.lineWidth = 2;
+  g.strokeRect(sx - 1, sy - 1, 34, 34);
 }
 
 // Switch to a scene and let the next click set an arrival spot.
