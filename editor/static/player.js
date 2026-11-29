@@ -131,8 +131,39 @@ function updateAudio() {
   });
 }
 
+// The on-screen gamepad (shown on touch screens). The d-pad reads where the
+// finger is, so sliding round it and diagonals work; each button is its own touch.
+function wirePad() {
+  const dpad = $("dpad"), DIRS = ["up", "down", "left", "right"];
+  const show = (held) => DIRS.forEach((d) => {
+    player.held[d] = !!held[d];
+    dpad.querySelector("." + d[0]).classList.toggle("on", !!held[d]);
+  });
+  const aim = (e) => {
+    const r = dpad.getBoundingClientRect();
+    const x = e.clientX - r.left - r.width / 2, y = e.clientY - r.top - r.height / 2;
+    const dead = r.width * 0.12, ax = Math.abs(x), ay = Math.abs(y);
+    show({ up: y < -dead && ay > ax * 0.5, down: y > dead && ay > ax * 0.5,
+           left: x < -dead && ax > ay * 0.5, right: x > dead && ax > ay * 0.5 });
+  };
+  let finger = null;
+  dpad.onpointerdown = (e) => { e.preventDefault(); finger = e.pointerId; capture(dpad, e); aim(e); };
+  dpad.onpointermove = (e) => { if (e.pointerId === finger) aim(e); };
+  dpad.onpointerup = dpad.onpointercancel = (e) => { if (e.pointerId === finger) { finger = null; show({}); } };
+  document.querySelectorAll("#pad button").forEach((b) => {
+    const k = b.dataset.btn;
+    const up = () => { player.held[k] = false; b.classList.remove("on"); };
+    b.onpointerdown = (e) => { e.preventDefault(); player.held[k] = true; b.classList.add("on"); };
+    b.onpointerup = b.onpointercancel = b.onpointerleave = up;
+    b.oncontextmenu = (e) => e.preventDefault();
+  });
+  $("pad").oncontextmenu = (e) => e.preventDefault();
+}
+
 function wirePlayer() {
-  $("play").onclick = openPlayer;
+  // start the sound inside the tap itself: phones only allow it there
+  $("play").onclick = () => { try { audioCtx(); } catch (e) { /* no Web Audio */ } openPlayer(); };
+  wirePad();
   $("closeplayer").onclick = closePlayer;
   $("restart").onclick = () => { if (player.nes) { player.nes.reset(); player.held = {}; } };
   $("pause").onclick = () => {

@@ -25,6 +25,8 @@ const BLANK = () => Array(8).fill("00000000");
 let P = null;            // the project
 let dirty = false;
 const ui = {
+  tool: "draw",         // what a tap or left-click on the map does: draw, pick or scroll
+  pickColour: false,    // the next tap on the pixel editor picks a colour slot
   bank: "bg",           // tile bank being edited
   tile: { bg: 1, sprite: 0 },
   pal: { bg: 0, sprite: 0 },
@@ -423,6 +425,9 @@ function spriteAt(px, py) {
   return -1;
 }
 
+// Keep getting a finger's (or mouse's) moves after it leaves the element.
+function capture(el, e) { try { el.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ } }
+
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 function sceneEdit(e, first) {
@@ -431,7 +436,7 @@ function sceneEdit(e, first) {
   if (tx < 0 || ty < 0 || tx >= sceneW() || ty >= sceneH()) return;
   const lim = limits();
   const s = cur();
-  const right = e.buttons === 2 || e.button === 2;
+  const right = e.buttons === 2 || e.button === 2 || ui.tool === "pick";
   if (ui.picking) {                    // choosing where the player arrives
     if (!first) return;
     const pk = ui.picking;
@@ -563,13 +568,13 @@ function sceneEdit(e, first) {
 }
 
 const MODE_HINTS = {
-  tiles: "Left-drag paints the selected background tile. Right-click picks a tile from the scene.",
-  attrs: "Left-drag sets the selected BG palette for each 16x16 area. Right-click picks one.",
-  sprites: "Left-click empty ground to place the selected sprite tile and palette. Click a sprite to select it (then drag it, or flip it below); right-click removes one.",
-  player: "Left-click sets where the game starts, in this scene. The selected sprite tile is the first tile of the player's 16x16 walk sheet (yellow box in the sprite tiles); the small box is the hitbox.",
-  actors: "Left-click empty ground to add an actor (16x16, using the selected sprite tile as its top-left). Click an actor to select and drag it, right-click to remove. An actor's script runs when the player faces it and presses A.",
-  triggers: "Drag a rectangle to make a trigger. Its script runs each time the middle of the player's feet steps into it. Click to select, right-click to remove.",
-  exits: "Drag a rectangle to make an exit. Click an exit to set where it leads, right-click to remove. The exit fires when the middle of the player's feet enters it.",
+  tiles: "Drag paints the selected background tile. Right-click (or the Pick tool) picks a tile from the scene.",
+  attrs: "Drag sets the selected BG palette for each 16x16 area. Right-click (or the Pick tool) picks one.",
+  sprites: "Tap or click empty ground to place the selected sprite tile and palette. Click a sprite to select it (then drag it, or flip it below); right-click (or the Pick tool) removes one.",
+  player: "Tap or click sets where the game starts, in this scene. The selected sprite tile is the first tile of the player's 16x16 walk sheet (yellow box in the sprite tiles); the small box is the hitbox.",
+  actors: "Tap or click empty ground to add an actor (16x16, using the selected sprite tile as its top-left). Click an actor to select and drag it, right-click or the Pick tool removes. An actor's script runs when the player faces it and presses A.",
+  triggers: "Drag a rectangle to make a trigger. Its script runs each time the middle of the player's feet steps into it. Click to select, right-click or the Pick tool removes.",
+  exits: "Drag a rectangle to make an exit. Click an exit to set where it leads, right-click or the Pick tool removes. The exit fires when the middle of the player's feet enters it.",
 };
 
 // Finish dragging: a new exit gets created when the mouse goes up.
@@ -645,6 +650,14 @@ function refreshSongLists() {
 }
 
 function setView(view) {
+  const tiles = view === "tiles";               // phones: the tile panel fills the screen
+  document.body.classList.toggle("view-tiles", tiles);
+  $("viewtiles").classList.toggle("on", tiles);
+  if (tiles) {
+    $("viewmap").classList.remove("on"); $("viewmusic").classList.remove("on");
+    window.scrollTo(0, 0);
+    return;
+  }
   const music = view === "music";
   $("center").hidden = music;
   $("musicview").hidden = !music;
@@ -1063,9 +1076,35 @@ function scriptEnv(owner = null) {
 function wire() {
   const scene = $("scene");
   scene.oncontextmenu = (e) => e.preventDefault();
-  scene.onmousedown = (e) => sceneEdit(e, true);
-  scene.onmousemove = (e) => { if (e.buttons) sceneEdit(e, false); };
-  window.addEventListener("mouseup", endDrag);
+  // Pointer events cover mouse, pen and touch. With the Scroll tool a finger
+  // pans the map natively; a mouse drags it here.
+  let pan = null;
+  const wrap = $("mapwrap");
+  scene.onpointerdown = (e) => {
+    if (ui.tool === "scroll" && !ui.picking) {
+      if (e.pointerType === "mouse") {
+        pan = { x: e.clientX, y: e.clientY, l: wrap.scrollLeft, t: wrap.scrollTop };
+        capture(scene, e);
+      }
+      return;
+    }
+    capture(scene, e);
+    sceneEdit(e, true);
+  };
+  scene.onpointermove = (e) => {
+    if (pan) { wrap.scrollLeft = pan.l - (e.clientX - pan.x); wrap.scrollTop = pan.t - (e.clientY - pan.y); return; }
+    if (e.buttons && ui.tool !== "scroll") sceneEdit(e, false);
+  };
+  scene.onpointerup = scene.onpointercancel = () => { pan = null; endDrag(); };
+  window.addEventListener("pointerup", endDrag);
+  document.querySelectorAll("#touchtools button").forEach((b) => {
+    b.onclick = () => {
+      ui.tool = b.dataset.tool;
+      document.querySelectorAll("#touchtools button").forEach((o) => o.classList.toggle("on", o === b));
+      scene.classList.toggle("scrolling", ui.tool === "scroll");
+    };
+  });
+  $("viewtiles").onclick = () => setView("tiles");
   $("scenesel").onchange = (e) => { ui.picking = null; switchScene(+e.target.value); };
   $("addscene").onclick = addScene;
   $("startscript").onclick = () => { ui.sel = { kind: "start" }; redraw(); $("inspector").scrollIntoView({ block: "nearest" }); };
@@ -1085,7 +1124,7 @@ function wire() {
   };
 
   const ts = $("tileset");
-  ts.onmousedown = (e) => {
+  ts.onpointerdown = (e) => {
     let [x, y] = cellAt(ts, e, 16);
     if (ui.big) { x = Math.min(x, 14); y = Math.min(y, 14); }   // keep the 2x2 block in the grid
     const n = y * 16 + x;
@@ -1100,16 +1139,19 @@ function wire() {
     const n = ui.big ? 16 : 8;
     const [x, y] = cellAt(pe, e, pxSize());
     if (x < 0 || y < 0 || x >= n || y >= n) return;
-    if (e.buttons === 2) {
+    if (e.buttons === 2 || ui.pickColour) {
       const p = pixelTarget(x, y);
       ui.color = +tileRows(ui.bank, p.t)[p.y][p.x];
+      ui.pickColour = false;
+      $("tpick").classList.remove("on");
       buildPalettes();
       return;
     }
     setPixel(x, y, ui.color);
   };
-  pe.onmousedown = paint;
-  pe.onmousemove = (e) => { if (e.buttons) paint(e); };
+  pe.onpointerdown = (e) => { capture(pe, e); paint(e); };
+  pe.onpointermove = (e) => { if (e.buttons) paint(e); };
+  $("tpick").onclick = () => { ui.pickColour = !ui.pickColour; $("tpick").classList.toggle("on", ui.pickColour); };
 
   // flip, copy and paste the tile (or the 16x16 block) being edited
   const blockTool = (change) => {

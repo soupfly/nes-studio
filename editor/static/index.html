@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NES Studio</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -10,8 +11,9 @@
   <strong>NES Studio</strong>
   <button id="projects" title="Open, make or copy a project">Project &#9662;</button>
   <span id="projname"></span>
-  <span class="seg"><button id="viewmap" class="on">Map</button><button id="viewmusic">Music</button></span>
+  <span class="seg"><button id="viewtiles" class="narrow">Tiles</button><button id="viewmap" class="on">Map</button><button id="viewmusic">Music</button></span>
   <button id="save">Save</button>
+  <nav id="toolbar">
   <button id="build">Build ROM</button>
   <a id="download" href="/api/rom">Download .nes</a>
   <button id="importpng" title="Turn a PNG into a scene's map or into tiles">Import PNG</button>
@@ -23,6 +25,7 @@
       <option value="nrom">NROM (32 KB)</option>
       <option value="uxrom">UxROM (128 KB)</option>
     </select></label>
+  </nav>
   <span id="status"></span>
 </header>
 
@@ -54,8 +57,9 @@
       <button id="tflipy" class="small" title="Flip upside down">&#8597; Flip</button>
       <button id="tcopy" class="small" title="Copy this tile (or 16x16 block)">Copy</button>
       <button id="tpaste" class="small" title="Paste onto this tile (or 16x16 block)">Paste</button>
+      <button id="tpick" class="small" title="The next tap on the tile picks its colour slot (same as right-click)">&#8982; Pick colour</button>
     </div>
-    <p class="hint">Left-click paints with the selected colour slot, right-click picks it.</p>
+    <p class="hint">Tap or left-click paints with the selected colour slot. Right-click (or Pick colour, then tap) picks it.</p>
 
     <h2>Player walk preview</h2>
     <canvas id="preview" width="180" height="40"></canvas>
@@ -84,6 +88,9 @@
       <label><input type="checkbox" id="grid" checked> Grid</label>
       <label><input type="checkbox" id="showsolid"> Show solid</label>
     </div>
+    <div class="row seg" id="touchtools" title="What a tap (or left-click) on the map does">
+      <button data-tool="draw" class="on">&#9998; Draw</button><button data-tool="pick" title="Like right-click: pick a tile or palette, or remove a sprite, actor, exit or trigger">&#8982; Pick / remove</button><button data-tool="scroll" title="Drag to move around the map">&#9995; Scroll</button>
+    </div>
     <div id="mapwrap"><canvas id="scene" width="512" height="480"></canvas></div>
     <p class="hint" id="modehint"></p>
     <div id="inspector"></div>
@@ -97,6 +104,11 @@
 <div id="playerbox" hidden>
   <div class="playerwin">
     <canvas id="screen" width="256" height="224"></canvas>
+    <div id="pad">
+      <div id="dpad" title="D-pad"><span class="u"></span><span class="d"></span><span class="l"></span><span class="r"></span></div>
+      <div class="padmid"><button data-btn="select">Select</button><button data-btn="start">Start</button></div>
+      <div class="padab"><button data-btn="B">B</button><button data-btn="A">A</button></div>
+    </div>
     <div class="row">
       <button id="pause">Pause</button>
       <button id="restart">Reset</button>

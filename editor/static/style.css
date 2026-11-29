@@ -1,12 +1,12 @@
 * { box-sizing: border-box; }
 body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #1d1f24; color: #e6e6e6; }
-header { display: flex; gap: 10px; align-items: center; padding: 8px 14px; background: #2a2d34; border-bottom: 1px solid #3a3e47; }
+header { display: flex; gap: 8px; align-items: center; padding: 6px 8px; background: #2a2d34; border-bottom: 1px solid #3a3e47; }
 header #projname { color: #9aa3b2; }
-header #status { margin-left: auto; color: #9aa3b2; }
+header #status { color: #9aa3b2; flex-basis: 100%; font-size: 12px; min-height: 1em; }
 button, header a { background: #3d5afe; color: #fff; border: 0; border-radius: 4px; padding: 5px 12px; font: inherit; cursor: pointer; text-decoration: none; }
 button:hover, header a:hover { background: #536dfe; }
-main { display: flex; gap: 18px; padding: 14px; align-items: flex-start; }
-#left { width: 290px; flex: none; }
+main { padding: 8px; }
+#left { max-width: 420px; }
 h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: #9aa3b2; margin: 14px 0 6px; }
 h2:first-child { margin-top: 0; }
 .hint { color: #8a92a0; font-size: 12px; margin: 4px 0; }
@@ -85,15 +85,15 @@ header label { color: #9aa3b2; }
 .chip-playSong, .chip-stopMusic, .block-playSong > .block-head, .block-stopMusic > .block-head { background: #ff9ec4; }
 button.go { background: #2e9d4f; }
 button.go:hover { background: #38b85e; }
-#playerbox { position: fixed; inset: 0; background: rgba(0,0,0,.7); display: flex; align-items: center; justify-content: center; z-index: 10; }
+#playerbox { position: fixed; inset: 0; padding: 4px; background: rgba(0,0,0,.7); display: flex; align-items: center; justify-content: center; z-index: 10; }
 #playerbox[hidden] { display: none; }
-.playerwin { background: #2a2d34; border: 1px solid #3a3e47; border-radius: 6px; padding: 12px; }
-#screen { width: 512px; height: 448px; border: 0; }
+.playerwin { background: #2a2d34; border: 1px solid #3a3e47; border-radius: 6px; padding: 8px; width: min(540px, 100%); max-height: 100%; overflow-y: auto; }
+#screen { width: 100%; max-width: 512px; height: auto; aspect-ratio: 256 / 224; border: 0; margin: 0 auto; }
 header { flex-wrap: wrap; }
 header button, header a, header label { white-space: nowrap; }
-.modal { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: flex-start; justify-content: center; padding-top: 60px; z-index: 11; }
+.modal { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: flex-start; justify-content: center; padding: 8px; z-index: 11; }
 .modal[hidden] { display: none; }
-.modalwin { background: #2a2d34; border: 1px solid #3a3e47; border-radius: 6px; padding: 14px 18px; width: 600px; max-height: 80vh; overflow-y: auto; }
+.modalwin { background: #2a2d34; border: 1px solid #3a3e47; border-radius: 6px; padding: 12px 14px; width: min(600px, 100%); max-height: calc(100vh - 16px); overflow-y: auto; }
 .modalwin h2 { margin-top: 14px; }
 .modalwin input { background: #121317; color: #e6e6e6; border: 1px solid #3a3e47; border-radius: 4px; padding: 5px 7px; font: inherit; }
 .plist { list-style: none; margin: 4px 0 8px; padding: 0; border: 1px solid #3a3e47; border-radius: 4px; }
@@ -116,7 +116,7 @@ header button, header a, header label { white-space: nowrap; }
 .chip-move, .chip-face, .chip-hideActor, .chip-showActor,
 .block-move > .block-head, .block-face > .block-head, .block-hideActor > .block-head, .block-showActor > .block-head { background: #b3d97a; }
 #inspector input[type=text], #inspector input:not([type]) { background: #121317; color: #e6e6e6; border: 1px solid #3a3e47; border-radius: 4px; padding: 3px 6px; font: inherit; }
-#mapwrap { max-width: 530px; max-height: 500px; overflow: auto; border: 1px solid #3a3e47; }
+#mapwrap { max-width: 100%; max-height: 62vh; overflow: auto; border: 1px solid #3a3e47; }
 #mapwrap canvas { border: 0; }
 #imppreview { image-rendering: pixelated; margin: 8px 0; max-width: 100%; background: repeating-conic-gradient(#444 0 25%, #333 0 50%) 0 0 / 16px 16px; }
 .impopts { margin: 6px 0; }
@@ -145,3 +145,79 @@ header button, header a, header label { white-space: nowrap; }
 .plist.folders li.project .ficon { color: #3d5afe; }
 .plist.folders li.folder .pname { font-weight: normal; }
 .here-project { background: #23262c; border-radius: 4px; padding: 4px 8px; }
+
+/* ---------------------------------------------------------------- phones first
+   The rules above are the phone layout: one column, with Tiles / Map / Music
+   switching what fills the screen. Wider screens get the side-by-side layout
+   at the bottom of this file. */
+#toolbar { display: flex; gap: 8px; align-items: center; overflow-x: auto; flex: 1 1 100%; order: 5;
+           padding-bottom: 2px; scrollbar-width: thin; }
+#toolbar > * { flex: none; }
+@media (max-width: 899px) {
+  body.view-tiles #right { display: none; }
+  body:not(.view-tiles) #left { display: none; }
+}
+#musicview { overflow-x: auto; }
+header #status { order: 6; }
+#scenebar, #modes { flex-wrap: nowrap; overflow-x: auto; gap: 10px; padding-bottom: 2px; scrollbar-width: thin; }
+#scenebar > *, #modes > * { flex: none; white-space: nowrap; }
+#modes label { background: #24272e; border-radius: 14px; padding: 3px 10px 3px 6px; }
+#touchtools { gap: 0; margin: 4px 0; }
+#touchtools button { border-radius: 0; background: #3a3e47; }
+#touchtools button:first-child { border-radius: 4px 0 0 4px; }
+#touchtools button:last-child { border-radius: 0 4px 4px 0; }
+#touchtools button.on { background: #3d5afe; }
+#scene, #pixeled, #sgraph { touch-action: none; }
+#scene.scrolling { touch-action: pan-x pan-y; cursor: grab; }
+#tileset { touch-action: manipulation; max-width: 100%; height: auto; }
+.plist .pwhen { display: none; }
+
+/* bigger targets for fingers */
+@media (pointer: coarse) {
+  button, header a { min-height: 36px; }
+  button.small { min-height: 30px; padding: 3px 10px; }
+  select { min-height: 34px; }
+  .sw { width: 32px; height: 28px; }
+  input[type=checkbox], input[type=radio] { width: 18px; height: 18px; }
+  #modes label, .row label { padding: 3px 0; }
+}
+
+/* on-screen gamepad in the player (touch screens only) */
+#pad { display: none; align-items: center; justify-content: space-between; gap: 10px; margin: 10px 4px 6px;
+       user-select: none; -webkit-user-select: none; touch-action: none; }
+@media (pointer: coarse) { #pad { display: flex; } .playerwin > .hint { display: none; } }
+#dpad { position: relative; width: 132px; height: 132px; flex: none; }
+#dpad span { position: absolute; background: #3a3e47; }
+#dpad .u, #dpad .d { left: 44px; width: 44px; height: 46px; }
+#dpad .l, #dpad .r { top: 44px; width: 46px; height: 44px; }
+#dpad .u { top: 0; border-radius: 6px 6px 0 0; } #dpad .d { bottom: 0; border-radius: 0 0 6px 6px; }
+#dpad .l { left: 0; border-radius: 6px 0 0 6px; } #dpad .r { right: 0; border-radius: 0 6px 6px 0; }
+#dpad::after { content: ""; position: absolute; left: 44px; top: 44px; width: 44px; height: 44px; background: #3a3e47; }
+#dpad span.on { background: #3d5afe; }
+.padmid { display: flex; flex-direction: column; gap: 10px; }
+.padmid button { background: #3a3e47; font-size: 12px; border-radius: 14px; }
+.padab { display: flex; gap: 12px; align-items: center; transform: rotate(-18deg); }
+.padab button { width: 58px; height: 58px; border-radius: 50%; background: #b33a3a; font-weight: 700; font-size: 18px; }
+#pad button.on { filter: brightness(1.35); }
+
+/* ---------------------------------------------------------------- wider screens */
+@media (min-width: 900px) {
+  header { padding: 8px 14px; gap: 10px; flex-wrap: wrap; }
+  #toolbar { flex: 0 1 auto; order: 0; overflow: visible; flex-wrap: wrap; gap: 10px; }
+  header #status { flex-basis: auto; margin-left: auto; font-size: inherit; }
+  main { display: flex; gap: 18px; padding: 14px; align-items: flex-start; }
+  #left { width: 290px; flex: none; }
+  .narrow { display: none; }
+  #scenebar, #modes { flex-wrap: wrap; overflow: visible; gap: 12px; }
+  #modes label { background: none; padding: 0; }
+  #mapwrap { max-width: 530px; max-height: 500px; }
+  .modal { padding-top: 60px; }
+  .modalwin { padding: 14px 18px; max-height: 80vh; }
+  .playerwin { padding: 12px; width: auto; }
+  #screen { width: 512px; height: 448px; }
+  .plist .pwhen { display: inline; }
+}
+.browser { grid-template-columns: minmax(0, 1fr); }
+#brpath { flex: 1; min-width: 0; width: 100%; }
+.here-project { overflow-wrap: anywhere; }
+.modalwin .row input:not([type]) { min-width: 0; flex: 1 1 160px; }

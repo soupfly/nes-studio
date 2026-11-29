@@ -101,10 +101,11 @@ function buildSoundsView(box) {
     markDirty(); buildMusicView();
   };
   const g = $("sgraph");
-  g.onmousedown = (e) => { snd.drawing = graphHit(e); snd.last = null; drawOn(e); };
-  g.onmousemove = (e) => { if (e.buttons && snd.drawing) drawOn(e); else showStepInfo(e); };
+  g.onpointerdown = (e) => { capture(g, e); snd.drawing = graphHit(e); snd.last = null; drawOn(e); };
+  g.onpointermove = (e) => { if (e.buttons && snd.drawing) drawOn(e); else showStepInfo(e); };
   if (!snd.wired) {
-    window.addEventListener("mouseup", () => { snd.drawing = null; });
+    window.addEventListener("pointerup", () => { snd.drawing = null; });
+    window.addEventListener("pointercancel", () => { snd.drawing = null; });
     snd.wired = true;
   }
   drawSoundGraph();

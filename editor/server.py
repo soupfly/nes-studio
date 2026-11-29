@@ -176,12 +176,28 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json({"error": "not found"}, 404)
 
 
+def lan_address():
+    """This computer's address on the local network, or None (nothing is sent)."""
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("192.168.0.1", 9))     # UDP connect only picks a route
+        return s.getsockname()[0]
+    except OSError:
+        return None
+    finally:
+        s.close()
+
+
 def main():
     ap = argparse.ArgumentParser(description="NES Studio editor")
     ap.add_argument("project", nargs="?", default=os.path.join(ROOT, "projects", "demo"))
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--projects", default=os.path.join(ROOT, "projects"),
                     help="folder where new projects go (default: projects/ in NES Studio)")
+    ap.add_argument("--host", default="127.0.0.1",
+                    help="address to listen on; 0.0.0.0 lets phones on your network open the "
+                         "editor (anyone on that network can then edit your projects)")
     args = ap.parse_args()
     project_dir = os.path.abspath(args.project)
     os.makedirs(project_dir, exist_ok=True)
@@ -190,8 +206,13 @@ def main():
                   os.path.join(project_dir, "project.json"))
         print("created a new project in", project_dir)
     Handler.workspace = ws.Workspace(args.projects, project_dir, RECENT_FILE)
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    server = ThreadingHTTPServer((args.host, args.port), Handler)
     print(f"NES Studio: http://127.0.0.1:{args.port}/  (project: {project_dir})")
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        lan = lan_address()
+        if lan:
+            print(f"  on a phone on the same network: http://{lan}:{args.port}/")
+        print("  note: anyone on this network can open and change your projects")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

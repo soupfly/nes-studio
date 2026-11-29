@@ -84,6 +84,28 @@ pond's trigger once while scrolled, and bump into the pond. Run it on both cartr
 fceux --loadlua tests/boot_test.lua projects/demo/build/game.nes
 ```
 
+## Phones and tablets
+
+The editor is laid out for phones first. On a narrow screen, **Tiles** /
+**Map** / **Music** at the top choose what fills the screen. The toolbar and
+the scene and mode rows scroll sideways. On a wide screen you get the side-by-side
+layout. To open it from a phone on the same Wi-Fi, start the server with
+`--host 0.0.0.0`. It prints the address to type into the phone.
+Anyone on that network can then open and change your projects, so only do
+this on a network you trust.
+
+Touch works everywhere a mouse does:
+- The buttons above the map set what a tap does. **Draw** paints and places.
+  **Pick / remove** does what right-click does. **Scroll** lets a finger move
+  around a big map.
+- **Pick colour** under the pixel editor picks the colour slot from the next
+  tap.
+- In **&#9654; Play** an on-screen d-pad, A, B, Select and Start appear on
+  touch screens.
+
+Script blocks are added by tapping them. Moving blocks around still needs
+drag and drop, which some phone browsers don't support.
+
 ## Layout
 
 | Path | What it is |
