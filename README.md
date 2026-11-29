@@ -98,6 +98,13 @@ Touch works everywhere a mouse does:
 - The buttons above the map set what a tap does. **Draw** paints and places.
   **Pick / remove** does what right-click does. **Scroll** lets a finger move
   around a big map.
+- Pinch the map with two fingers to zoom and move around it. On a computer,
+  use Ctrl + mouse wheel or the **&minus; 100% +** buttons. Clicking the
+  percentage goes back to 100%.
+- Drag across the background tile grid to pick a block of tiles, up to the
+  whole 16x16 grid. In **Paint tiles** the map then paints the whole block at
+  once, and dragging repeats it like wallpaper.
+- On a phone the tile grid and the pixel editor are as wide as the screen.
 - **Pick colour** under the pixel editor picks the colour slot from the next
   tap.
 - In **&#9654; Play** an on-screen d-pad, A, B, Select and Start appear on

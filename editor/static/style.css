@@ -163,13 +163,23 @@ header #status { order: 6; }
 #scenebar > *, #modes > * { flex: none; white-space: nowrap; }
 #modes label { background: #24272e; border-radius: 14px; padding: 3px 10px 3px 6px; }
 #touchtools { gap: 0; margin: 4px 0; }
-#touchtools button { border-radius: 0; background: #3a3e47; }
-#touchtools button:first-child { border-radius: 4px 0 0 4px; }
-#touchtools button:last-child { border-radius: 0 4px 4px 0; }
-#touchtools button.on { background: #3d5afe; }
+#touchtools button[data-tool] { border-radius: 0; background: #3a3e47; }
+#touchtools button[data-tool=draw] { border-radius: 4px 0 0 4px; }
+#touchtools button[data-tool=scroll] { border-radius: 0 4px 4px 0; }
+#touchtools button[data-tool].on { background: #3d5afe; }
 #scene, #pixeled, #sgraph { touch-action: none; }
-#scene.scrolling { touch-action: pan-x pan-y; cursor: grab; }
-#tileset { touch-action: manipulation; max-width: 100%; height: auto; }
+#scene.scrolling { cursor: grab; }
+#tileset { touch-action: none; }
+/* phones: the tile grid and pixel editor fill the width */
+#tileset, #pixeled { width: 100%; height: auto; aspect-ratio: 1; }
+#left { max-width: none; }
+#touchtools { flex-wrap: nowrap; overflow-x: auto; }
+#touchtools > * { flex: none; }
+#touchtools .zoom { display: inline-flex; margin-left: 10px; }
+#touchtools .zoom button { background: #3a3e47; border-radius: 0; min-width: 34px; }
+#touchtools .zoom button:first-child { border-radius: 4px 0 0 4px; }
+#touchtools .zoom button:last-child { border-radius: 0 4px 4px 0; }
+#touchtools .zoom #zoomlabel { min-width: 56px; background: #2a2d34; }
 .plist .pwhen { display: none; }
 
 /* bigger targets for fingers */
@@ -207,6 +217,8 @@ header #status { order: 6; }
   header #status { flex-basis: auto; margin-left: auto; font-size: inherit; }
   main { display: flex; gap: 18px; padding: 14px; align-items: flex-start; }
   #left { width: 290px; flex: none; }
+  #tileset { width: 256px; }
+  #pixeled { width: 192px; }
   .narrow { display: none; }
   #scenebar, #modes { flex-wrap: wrap; overflow: visible; gap: 12px; }
   #modes label { background: none; padding: 0; }

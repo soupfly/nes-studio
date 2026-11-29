@@ -34,6 +34,8 @@ const ui = {
   slot: null,           // {bank, pal, idx} selected for the NES colour picker
   mode: "tiles",
   big: false,           // pixel editor shows 2x2 tiles
+  brush: { w: 1, h: 1 },  // BG tiles painted at once: a block from the tile grid, up to 16x16
+  zoom: 1,              // map zoom (1 = two screen pixels per NES pixel)
   scene: 0,             // scene being edited
   sel: null,            // {kind: "actor" | "exit" | "trigger", i}
   drag: null,           // actor being moved, or exit/trigger being drawn
@@ -113,6 +115,7 @@ function drawScene() {
   if (c.width !== W * 8 * SCALE || c.height !== H * 8 * SCALE) {
     c.width = W * 8 * SCALE;
     c.height = H * 8 * SCALE;
+    applyZoom();
   }
   for (let y = 0; y < H; y++)
     for (let x = 0; x < W; x++)
@@ -246,9 +249,10 @@ function drawTileset() {
     ctx.strokeRect((b % 16) * 16 + .5, (b >> 4) * 16 + .5, SHEET_W * 16 - 1, 31);
   }
   const t = ui.tile[ui.bank];
-  const size = ui.big ? 32 : 16;
+  const bw = ui.bank === "bg" ? ui.brush.w : 1, bh = ui.bank === "bg" ? ui.brush.h : 1;
+  const sw = ui.big ? Math.max(2, bw) : bw, sh = ui.big ? Math.max(2, bh) : bh;
   ctx.strokeStyle = "#fff";
-  ctx.strokeRect((t % 16) * 16 + .5, (t >> 4) * 16 + .5, size - 1, size - 1);
+  ctx.strokeRect((t % 16) * 16 + .5, (t >> 4) * 16 + .5, sw * 16 - 1, sh * 16 - 1);
   if (ui.bank === "bg") {           // grey out the font's tiles
     ctx.fillStyle = "rgba(80,80,90,.7)";
     ctx.fillRect(0, MAX_BG_TILES / 16 * 16, 256, 256 - MAX_BG_TILES);
@@ -256,7 +260,9 @@ function drawTileset() {
     ctx.font = "11px system-ui, sans-serif";
     ctx.fillText("192-255: text-box font", 6, MAX_BG_TILES + 20);
   }
-  $("tileinfo").textContent = `Tile ${t} of ${tiles.length}`;
+  $("tileinfo").textContent = ui.bank === "bg" && (bw > 1 || bh > 1)
+    ? `Tiles ${t}-${t + (bh - 1) * 16 + bw - 1}: a ${bw}x${bh} brush`
+    : `Tile ${t} of ${tiles.length}`;
   $("solidbox").style.display = ui.bank === "bg" ? "" : "none";
   $("solid").checked = P.solid.includes(t);
   buildTileAnim();
@@ -430,6 +436,43 @@ function capture(el, e) { try { el.setPointerCapture(e.pointerId); } catch (err)
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
+// Paint the brush with its top-left at (tx, ty). While dragging, a big brush
+// snaps to steps of its own size from where the stroke began, so it tiles.
+function stamp(s, tx, ty, first) {
+  const { w, h } = ui.brush, top = ui.tile.bg, count = P.tiles.bg.length;
+  if (first || !ui.stampFrom) ui.stampFrom = { x: tx, y: ty };
+  const o = ui.stampFrom;
+  const x0 = o.x + Math.floor((tx - o.x) / w) * w, y0 = o.y + Math.floor((ty - o.y) / h) * h;
+  let changed = false;
+  for (let dy = 0; dy < h; dy++)
+    for (let dx = 0; dx < w; dx++) {
+      const x = x0 + dx, y = y0 + dy, t = top + dy * 16 + dx;
+      if (x >= sceneW(s) || y >= sceneH(s) || t >= count || t >= MAX_BG_TILES) continue;
+      if (s.map[y][x] !== t) { s.map[y][x] = t; changed = true; }
+    }
+  if (changed) { markDirty(); drawScene(); }
+}
+
+// Map zoom: the canvas keeps its pixels, CSS makes it bigger or smaller.
+const ZOOM_MIN = 0.5, ZOOM_MAX = 4;
+function applyZoom() {
+  const c = $("scene");
+  c.style.width = Math.round(c.width * ui.zoom) + "px";
+  c.style.height = Math.round(c.height * ui.zoom) + "px";
+  const label = $("zoomlabel");
+  if (label) label.textContent = Math.round(ui.zoom * 100) + "%";
+}
+// Zoom to z, keeping the map point under (cx, cy) on screen at (sx, sy).
+function zoomAt(z, cx, cy, sx = cx, sy = cy) {
+  const wrap = $("mapwrap"), r = wrap.getBoundingClientRect(), old = ui.zoom;
+  z = clamp(z, ZOOM_MIN, ZOOM_MAX);
+  const mx = (cx - r.left + wrap.scrollLeft) / old, my = (cy - r.top + wrap.scrollTop) / old;
+  ui.zoom = z;
+  applyZoom();
+  wrap.scrollLeft = mx * z - (sx - r.left);
+  wrap.scrollTop = my * z - (sy - r.top);
+}
+
 function sceneEdit(e, first) {
   const [px, py] = cellAt($("scene"), e, SCALE);      // NES pixels
   const tx = px >> 3, ty = py >> 3;
@@ -451,9 +494,9 @@ function sceneEdit(e, first) {
   }
   switch (ui.mode) {
     case "tiles":
-      if (right) { ui.tile.bg = s.map[ty][tx]; setBank("bg"); return; }
+      if (right) { ui.tile.bg = s.map[ty][tx]; ui.brush = { w: 1, h: 1 }; setBank("bg"); return; }
       if (ui.bank !== "bg") setBank("bg");
-      if (s.map[ty][tx] !== ui.tile.bg) { s.map[ty][tx] = ui.tile.bg; markDirty(); drawScene(); }
+      stamp(s, tx, ty, first);
       break;
     case "attrs":
       if (right) { ui.pal.bg = s.attrs[ty >> 1][tx >> 1]; setBank("bg"); return; }
@@ -568,7 +611,7 @@ function sceneEdit(e, first) {
 }
 
 const MODE_HINTS = {
-  tiles: "Drag paints the selected background tile. Right-click (or the Pick tool) picks a tile from the scene.",
+  tiles: "Drag paints the selected background tile (drag across the tile grid to pick a block of tiles to paint at once). Pinch or Ctrl + wheel zooms. Right-click (or the Pick tool) picks a tile from the scene.",
   attrs: "Drag sets the selected BG palette for each 16x16 area. Right-click (or the Pick tool) picks one.",
   sprites: "Tap or click empty ground to place the selected sprite tile and palette. Click a sprite to select it (then drag it, or flip it below); right-click (or the Pick tool) removes one.",
   player: "Tap or click sets where the game starts, in this scene. The selected sprite tile is the first tile of the player's 16x16 walk sheet (yellow box in the sprite tiles); the small box is the hitbox.",
@@ -1076,31 +1119,67 @@ function scriptEnv(owner = null) {
 function wire() {
   const scene = $("scene");
   scene.oncontextmenu = (e) => e.preventDefault();
-  // Pointer events cover mouse, pen and touch. With the Scroll tool a finger
-  // pans the map natively; a mouse drags it here.
-  let pan = null;
-  const wrap = $("mapwrap");
+  // Pointer events cover mouse, pen and touch. Two fingers pinch to zoom and
+  // move the map; the Scroll tool lets one finger (or the mouse) move it.
+  // A finger's tap waits a moment before drawing, so a pinch doesn't paint.
+  const wrap = $("mapwrap"), fingers = new Map();
+  let pan = null, pinch = null, pending = null, editing = false, spent = false;
+  const startEdit = (e) => { pending = null; editing = true; sceneEdit(e, true); };
+  const startPan = (e) => { pan = { x: e.clientX, y: e.clientY, l: wrap.scrollLeft, t: wrap.scrollTop }; };
+  const startPinch = () => {
+    const [a, b] = [...fingers.values()];
+    pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, z: ui.zoom,
+              cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
+    pending = null; pan = null; spent = true;
+    if (editing) { editing = false; endDrag(); }
+  };
   scene.onpointerdown = (e) => {
-    if (ui.tool === "scroll" && !ui.picking) {
-      if (e.pointerType === "mouse") {
-        pan = { x: e.clientX, y: e.clientY, l: wrap.scrollLeft, t: wrap.scrollTop };
-        capture(scene, e);
-      }
-      return;
-    }
     capture(scene, e);
-    sceneEdit(e, true);
+    if (e.pointerType === "touch") fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (fingers.size >= 2) { if (!pinch) startPinch(); return; }
+    if (spent) return;
+    if (ui.tool === "scroll" && !ui.picking) { startPan(e); return; }
+    if (e.pointerType !== "touch") { startEdit(e); return; }
+    pending = e;
+    setTimeout(() => { if (pending === e) startEdit(e); }, 90);
   };
   scene.onpointermove = (e) => {
+    if (fingers.has(e.pointerId)) fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch) {
+      if (fingers.size < 2) return;
+      const [a, b] = [...fingers.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      zoomAt(pinch.z * d / pinch.d, pinch.cx, pinch.cy, (a.x + b.x) / 2, (a.y + b.y) / 2);
+      pinch.z = ui.zoom; pinch.d = d || 1; pinch.cx = (a.x + b.x) / 2; pinch.cy = (a.y + b.y) / 2;
+      return;
+    }
     if (pan) { wrap.scrollLeft = pan.l - (e.clientX - pan.x); wrap.scrollTop = pan.t - (e.clientY - pan.y); return; }
-    if (e.buttons && ui.tool !== "scroll") sceneEdit(e, false);
+    if (pending && pending.pointerId === e.pointerId) startEdit(pending);
+    if (editing && e.buttons) sceneEdit(e, false);
   };
-  scene.onpointerup = scene.onpointercancel = () => { pan = null; endDrag(); };
+  scene.onpointerup = scene.onpointercancel = (e) => {
+    fingers.delete(e.pointerId);
+    if (pending && pending.pointerId === e.pointerId && e.type === "pointerup") startEdit(pending);
+    pending = null;
+    if (fingers.size < 2) pinch = null;
+    if (fingers.size === 0) spent = false;
+    pan = null;
+    if (editing) { editing = false; endDrag(); }
+  };
+  wrap.addEventListener("wheel", (e) => {             // Ctrl + wheel (or a trackpad pinch) zooms
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    zoomAt(ui.zoom * Math.exp(-e.deltaY / 300), e.clientX, e.clientY);
+  }, { passive: false });
+  const zoomTo = (z) => { const r = wrap.getBoundingClientRect(); zoomAt(z, r.left + r.width / 2, r.top + r.height / 2); };
+  $("zoomin").onclick = () => zoomTo(ui.zoom * 1.25);
+  $("zoomout").onclick = () => zoomTo(ui.zoom * 0.8);
+  $("zoomlabel").onclick = () => zoomTo(1);
   window.addEventListener("pointerup", endDrag);
-  document.querySelectorAll("#touchtools button").forEach((b) => {
+  document.querySelectorAll("#touchtools button[data-tool]").forEach((b) => {
     b.onclick = () => {
       ui.tool = b.dataset.tool;
-      document.querySelectorAll("#touchtools button").forEach((o) => o.classList.toggle("on", o === b));
+      document.querySelectorAll("#touchtools button[data-tool]").forEach((o) => o.classList.toggle("on", o === b));
       scene.classList.toggle("scrolling", ui.tool === "scroll");
     };
   });
@@ -1124,14 +1203,37 @@ function wire() {
   };
 
   const ts = $("tileset");
+  // Tap picks a tile; dragging across BG tiles picks a block of them (up to
+  // 16x16) that the map then paints in one go.
+  let pickFrom = null;
   ts.onpointerdown = (e) => {
     let [x, y] = cellAt(ts, e, 16);
     if (ui.big) { x = Math.min(x, 14); y = Math.min(y, 14); }   // keep the 2x2 block in the grid
     const n = y * 16 + x;
     // in 16x16 mode any block can be picked; drawing in it adds the tiles
     if (ui.bank === "bg" && n >= MAX_BG_TILES) return setStatus("tiles 192-255 hold the text-box font");
-    if (n < P.tiles[ui.bank].length || ui.big) { ui.tile[ui.bank] = n; redraw(); }
+    if (n < P.tiles[ui.bank].length || ui.big) {
+      ui.tile[ui.bank] = n;
+      if (ui.bank === "bg") {
+        ui.brush = ui.big ? { w: 2, h: 2 } : { w: 1, h: 1 };
+        pickFrom = { x, y };
+        capture(ts, e);
+      }
+      redraw();
+    }
   };
+  ts.onpointermove = (e) => {
+    if (!pickFrom || !e.buttons || ui.bank !== "bg") return;
+    const [cx, cy] = cellAt(ts, e, 16);
+    const x = clamp(cx, 0, 15), y = clamp(cy, 0, MAX_BG_TILES / 16 - 1);
+    const x0 = Math.min(x, pickFrom.x), y0 = Math.min(y, pickFrom.y);
+    const w = Math.abs(x - pickFrom.x) + 1, h = Math.abs(y - pickFrom.y) + 1;
+    if (x0 * 1 + y0 * 16 === ui.tile.bg && w === ui.brush.w && h === ui.brush.h) return;
+    ui.tile.bg = y0 * 16 + x0;
+    ui.brush = { w, h };
+    redraw();
+  };
+  ts.onpointerup = ts.onpointercancel = () => { pickFrom = null; };
 
   const pe = $("pixeled");
   pe.oncontextmenu = (e) => e.preventDefault();
