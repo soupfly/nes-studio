@@ -8,16 +8,17 @@
 </head>
 <body>
 <header>
-  <strong>NES Studio</strong>
-  <button id="projects" title="Open, make or copy a project">Project &#9662;</button>
-  <span id="projname"></span>
-  <span class="seg"><button id="viewtiles" class="narrow">Tiles</button><button id="viewmap" class="on">Map</button><button id="viewmusic">Music</button></span>
-  <button id="save">Save</button>
+  <strong class="brand">NES Studio</strong>
+  <button id="projects" title="Open, make or copy a project"><span id="projname">Project</span> &#9662;</button>
+  <nav id="tabs" class="seg"><button id="viewtiles" class="narrow">&#9638; Tiles</button><button id="viewmap" class="on">&#9635; Map</button><button id="viewmusic">&#9835; Music</button></nav>
+  <span class="spacer"></span>
+  <button id="save" title="Save (Ctrl+S)">Save</button>
+  <button id="play" class="go" title="Build and play the game here">&#9654; Play</button>
+  <button id="more" class="narrow" title="More: build, download, import, cartridge" aria-haspopup="true">&#8943;</button>
   <nav id="toolbar">
   <button id="build">Build ROM</button>
   <a id="download" href="/api/rom">Download .nes</a>
   <button id="importpng" title="Turn a PNG into a scene's map or into tiles">Import PNG</button>
-  <button id="play" class="go" title="Build and play the game here">&#9654; Play</button>
   <button id="run">Run in FCEUX</button>
   <label title="Auto uses NROM while the game fits in 32 KB, then UxROM">Cartridge
     <select id="mapper">
@@ -93,6 +94,7 @@
       <span class="zoom"><button id="zoomout" title="Zoom out (or pinch, or Ctrl + wheel)">&minus;</button><button id="zoomlabel" title="Back to 100%">100%</button><button id="zoomin" title="Zoom in (or pinch, or Ctrl + wheel)">+</button></span>
     </div>
     <div id="mapwrap"><canvas id="scene" width="512" height="480"></canvas></div>
+    <div id="tilestrip" class="strip"></div>
     <p class="hint" id="modehint"></p>
     <div id="inspector"></div>
   </section>

@@ -1,8 +1,6 @@
 * { box-sizing: border-box; }
 body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #1d1f24; color: #e6e6e6; }
 header { display: flex; gap: 8px; align-items: center; padding: 6px 8px; background: #2a2d34; border-bottom: 1px solid #3a3e47; }
-header #projname { color: #9aa3b2; }
-header #status { color: #9aa3b2; flex-basis: 100%; font-size: 12px; min-height: 1em; }
 button, header a { background: #3d5afe; color: #fff; border: 0; border-radius: 4px; padding: 5px 12px; font: inherit; cursor: pointer; text-decoration: none; }
 button:hover, header a:hover { background: #536dfe; }
 main { padding: 8px; }
@@ -85,13 +83,13 @@ header label { color: #9aa3b2; }
 .chip-playSong, .chip-stopMusic, .block-playSong > .block-head, .block-stopMusic > .block-head { background: #ff9ec4; }
 button.go { background: #2e9d4f; }
 button.go:hover { background: #38b85e; }
-#playerbox { position: fixed; inset: 0; padding: 4px; background: rgba(0,0,0,.7); display: flex; align-items: center; justify-content: center; z-index: 10; }
+#playerbox { position: fixed; inset: 0; padding: 4px; background: rgba(0,0,0,.7); display: flex; align-items: center; justify-content: center; z-index: 30; }
 #playerbox[hidden] { display: none; }
 .playerwin { background: #2a2d34; border: 1px solid #3a3e47; border-radius: 6px; padding: 8px; width: min(540px, 100%); max-height: 100%; overflow-y: auto; }
 #screen { width: 100%; max-width: 512px; height: auto; aspect-ratio: 256 / 224; border: 0; margin: 0 auto; }
 header { flex-wrap: wrap; }
 header button, header a, header label { white-space: nowrap; }
-.modal { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: flex-start; justify-content: center; padding: 8px; z-index: 11; }
+.modal { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: flex-start; justify-content: center; padding: 8px; z-index: 31; }
 .modal[hidden] { display: none; }
 .modalwin { background: #2a2d34; border: 1px solid #3a3e47; border-radius: 6px; padding: 12px 14px; width: min(600px, 100%); max-height: calc(100vh - 16px); overflow-y: auto; }
 .modalwin h2 { margin-top: 14px; }
@@ -150,15 +148,11 @@ header button, header a, header label { white-space: nowrap; }
    The rules above are the phone layout: one column, with Tiles / Map / Music
    switching what fills the screen. Wider screens get the side-by-side layout
    at the bottom of this file. */
-#toolbar { display: flex; gap: 8px; align-items: center; overflow-x: auto; flex: 1 1 100%; order: 5;
-           padding-bottom: 2px; scrollbar-width: thin; }
-#toolbar > * { flex: none; }
 @media (max-width: 899px) {
   body.view-tiles #right { display: none; }
   body:not(.view-tiles) #left { display: none; }
 }
 #musicview { overflow-x: auto; }
-header #status { order: 6; }
 #scenebar, #modes { flex-wrap: nowrap; overflow-x: auto; gap: 10px; padding-bottom: 2px; scrollbar-width: thin; }
 #scenebar > *, #modes > * { flex: none; white-space: nowrap; }
 #modes label { background: #24272e; border-radius: 14px; padding: 3px 10px 3px 6px; }
@@ -213,8 +207,6 @@ header #status { order: 6; }
 /* ---------------------------------------------------------------- wider screens */
 @media (min-width: 900px) {
   header { padding: 8px 14px; gap: 10px; flex-wrap: wrap; }
-  #toolbar { flex: 0 1 auto; order: 0; overflow: visible; flex-wrap: wrap; gap: 10px; }
-  header #status { flex-basis: auto; margin-left: auto; font-size: inherit; }
   main { display: flex; gap: 18px; padding: 14px; align-items: flex-start; }
   #left { width: 290px; flex: none; }
   #tileset { width: 256px; }
@@ -244,3 +236,54 @@ header #status { order: 6; }
 #rollnotes { touch-action: none; cursor: pointer; }
 .rollch button { border-bottom: 3px solid var(--chc); }
 .chset select, .chset input { margin-left: 4px; }
+
+/* ---------------------------------------------------------------- header, tabs, status (phones first) */
+header { position: sticky; top: 0; z-index: 20; flex-wrap: nowrap; }
+header .brand { display: none; }
+header .spacer { flex: 1; }
+#projects { max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: #3a3e47; }
+#save.dirty::after { content: " \2022"; color: #ffeb3b; }
+#more { background: #3a3e47; font-size: 18px; line-height: 1; padding: 5px 12px; }
+#toolbar { display: none; }
+header.menu #toolbar { display: flex; flex-direction: column; align-items: stretch; gap: 6px; position: absolute;
+  top: 100%; right: 8px; background: #2a2d34; border: 1px solid #3a3e47; border-radius: 6px; padding: 8px;
+  box-shadow: 0 6px 20px rgba(0,0,0,.5); min-width: 200px; }
+header.menu #toolbar > * { text-align: left; }
+#tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; background: #2a2d34;
+  border-top: 1px solid #3a3e47; padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
+#tabs button { flex: 1; border-radius: 6px; background: none; min-height: 44px; color: #9aa3b2; }
+#tabs button.on { background: #33415e; color: #fff; }
+body { padding-bottom: 64px; }
+#status { position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%); z-index: 25; max-width: 90vw;
+  background: #33415e; color: #fff; padding: 6px 14px; border-radius: 16px; font-size: 13px; box-shadow: 0 4px 14px rgba(0,0,0,.4);
+  opacity: 0; transition: opacity .25s; pointer-events: none; }
+#status.show { opacity: 1; }
+
+/* recent tiles under the map (phones) */
+.strip { display: flex; gap: 6px; align-items: center; overflow-x: auto; padding: 6px 0; scrollbar-width: thin; }
+.strip:empty { display: none; }
+.strip > * { flex: none; }
+.strip canvas { height: 40px; width: auto; max-width: 96px; image-rendering: pixelated; border: 2px solid #3a3e47; border-radius: 4px; cursor: pointer; }
+.strip canvas.on { border-color: #fff; }
+.strip .stripsw { width: 40px; height: 40px; border-radius: 4px; border: 2px solid #3a3e47; display: grid; grid-template-columns: 1fr 1fr; overflow: hidden; cursor: pointer; padding: 0; }
+.strip .stripsw.on { border-color: #fff; }
+.strip .stripsw i { display: block; }
+.strip .striplabel { color: #8a92a0; font-size: 12px; }
+
+@media (min-width: 900px) {
+  header { position: static; flex-wrap: wrap; }
+  header .brand { display: inline; }
+  header .spacer { display: none; }
+  #projects { max-width: none; background: #3d5afe; }
+  #toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; order: 5; }
+  #save { order: 3; } #play { order: 4; }
+  #tabs { position: static; display: inline-flex; padding: 0; border: 0; background: none; order: 2; }
+  #tabs button { flex: none; min-height: 0; border-radius: 0; background: #3a3e47; color: #fff; }
+  #tabs button:nth-child(2) { border-radius: 4px 0 0 4px; }
+  #tabs button:last-child { border-radius: 0 4px 4px 0; }
+  #tabs button.on { background: #3d5afe; }
+  body { padding-bottom: 0; }
+  #status { position: static; transform: none; opacity: 1; background: none; color: #9aa3b2; padding: 0;
+    box-shadow: none; margin-left: auto; order: 6; font-size: inherit; max-width: none; }
+  .strip { display: none; }
+}

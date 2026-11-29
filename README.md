@@ -86,9 +86,15 @@ fceux --loadlua tests/boot_test.lua projects/demo/build/game.nes
 
 ## Phones and tablets
 
-The editor is laid out for phones first. On a narrow screen, **Tiles** /
-**Map** / **Music** at the top choose what fills the screen. The toolbar and
-the scene and mode rows scroll sideways. On a wide screen you get the side-by-side
+The editor is laid out for phones first. On a narrow screen:
+- The header is one row: the project (tap it to open or make one), **Save**
+  (a yellow dot means unsaved changes), **&#9654; Play** and a **&#8943;**
+  menu with Build ROM, Download, Import PNG, Run in FCEUX and the cartridge.
+- Messages pop up briefly at the bottom.
+- **Tiles** / **Map** / **Music** sit in a tab bar along the bottom.
+- Under the map, a strip shows the tiles (or sprites, or palettes) you used
+  lately. Tap one to paint with it, or **All tiles** for the full tile panel.
+- The scene and mode rows scroll sideways. On a wide screen you get the side-by-side
 layout. To open it from a phone on the same Wi-Fi, start the server with
 `--host 0.0.0.0`. It prints the address to type into the phone.
 Anyone on that network can then open and change your projects, so only do

@@ -52,7 +52,18 @@ const limits = (s = cur()) => ({ maxX: sceneW(s) * 8 - 16, maxY: sceneH(s) * 8 -
 const $ = (id) => document.getElementById(id);
 const rgb = (n) => NES_RGB[n & 0x3f];
 
-function setStatus(text) { $("status").textContent = text; }
+// On phones the status line is a toast that fades; "unsaved changes" shows as
+// a dot on Save instead, so painting doesn't keep popping it up.
+let statusTimer = 0;
+function setStatus(text) {
+  const st = $("status");
+  st.textContent = text;
+  $("save").classList.toggle("dirty", dirty);
+  if (!text || text === "unsaved changes" || text === "loaded") { st.classList.remove("show"); return; }
+  st.classList.add("show");
+  clearTimeout(statusTimer);
+  statusTimer = setTimeout(() => st.classList.remove("show"), 2600);
+}
 function markDirty() { dirty = true; tileCache.clear(); setStatus("unsaved changes"); }
 
 // ---------------------------------------------------------------- drawing
@@ -373,6 +384,70 @@ function redraw() {
   drawPixelEditor();
   drawPreview();
   drawScene();
+  buildStrip();
+}
+
+// ---------------------------------------------------------------- tile strip
+// Phones: the tiles (or palettes) used lately, under the map, so painting
+// doesn't mean switching to the Tiles tab each time.
+
+const STRIP_MAX = 12;
+const recent = { bg: [], sprite: [] };       // {t, w, h}
+
+function noteRecent() {
+  const bank = ui.mode === "tiles" ? "bg" : "sprite";
+  const b = bank === "bg" ? ui.brush : { w: 1, h: 1 };
+  const item = { t: ui.tile[bank], w: b.w, h: b.h };
+  const list = recent[bank].filter((r) => !(r.t === item.t && r.w === item.w && r.h === item.h));
+  recent[bank] = [item, ...list].slice(0, STRIP_MAX);
+}
+
+function buildStrip() {
+  const box = $("tilestrip");
+  if (!box) return;
+  box.innerHTML = "";
+  if (ui.mode === "attrs") {                 // the four BG palettes
+    for (let p = 0; p < 4; p++) {
+      const b = document.createElement("button");
+      b.className = "stripsw" + (p === ui.pal.bg ? " on" : "");
+      b.title = `BG palette ${p}`;
+      b.innerHTML = palColors("bg", p).map((c) => `<i style="background:${c}"></i>`).join("");
+      b.onclick = () => { ui.pal.bg = p; redraw(); };
+      box.appendChild(b);
+    }
+    return;
+  }
+  if (!["tiles", "sprites", "actors", "player"].includes(ui.mode)) return;
+  noteRecent();
+  const bank = ui.mode === "tiles" ? "bg" : "sprite";
+  const label = document.createElement("span");
+  label.className = "striplabel";
+  label.textContent = bank === "bg" ? "Tiles" : "Sprites";
+  box.appendChild(label);
+  recent[bank].forEach((r, i) => {
+    const c = document.createElement("canvas");
+    const w = ui.mode === "actors" || ui.mode === "player" ? 2 : r.w, h = ui.mode === "actors" || ui.mode === "player" ? 2 : r.h;
+    c.width = w * 8; c.height = h * 8;
+    c.className = i === 0 ? "on" : "";
+    const g = c.getContext("2d");
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const t = r.t + y * 16 + x;
+        if (t < P.tiles[bank].length) drawTile(g, bank, t, ui.pal[bank], x * 8, y * 8, 1, { transparent: bank === "sprite" });
+      }
+    c.title = w * h > 1 ? `tiles from ${r.t} (${w}x${h})` : `tile ${r.t}`;
+    c.onclick = () => {
+      ui.tile[bank] = r.t;
+      if (bank === "bg") ui.brush = { w: r.w, h: r.h };
+      redraw();
+    };
+    box.appendChild(c);
+  });
+  const more = document.createElement("button");
+  more.className = "small";
+  more.textContent = "All tiles";
+  more.onclick = () => setView("tiles");
+  box.appendChild(more);
 }
 
 function setBank(bank) {
@@ -1184,6 +1259,15 @@ function wire() {
     };
   });
   $("viewtiles").onclick = () => setView("tiles");
+  // the ⋯ menu (phones): build, download, import, run, cartridge
+  const header = document.querySelector("header");
+  $("more").onclick = (e) => { e.stopPropagation(); header.classList.toggle("menu"); };
+  document.addEventListener("click", (e) => {
+    if (!header.classList.contains("menu")) return;
+    if (e.target.closest("#toolbar") && e.target.closest("select, label")) return;
+    if (e.target.closest("#more")) return;
+    header.classList.remove("menu");
+  });
   $("scenesel").onchange = (e) => { ui.picking = null; switchScene(+e.target.value); };
   $("addscene").onclick = addScene;
   $("startscript").onclick = () => { ui.sel = { kind: "start" }; redraw(); $("inspector").scrollIntoView({ block: "nearest" }); };
@@ -1296,6 +1380,7 @@ function wire() {
       $("modehint").textContent = MODE_HINTS[ui.mode];
       if (ui.mode === "tiles" || ui.mode === "attrs") setBank("bg");
       else setBank("sprite");
+      buildStrip();
     };
   });
   $("grid").onchange = drawScene;
@@ -1340,6 +1425,7 @@ async function save() {
   const j = await r.json();
   if (!r.ok) { showLog(j.error, true); setStatus("save failed"); return false; }
   dirty = false;
+  $("save").classList.remove("dirty");
   setStatus("saved");
   return true;
 }
