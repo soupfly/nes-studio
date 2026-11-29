@@ -14,7 +14,8 @@ const NOISE_PERIODS = [4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 
 const PIANO = { z: 0, s: 1, x: 2, d: 3, c: 4, v: 5, g: 6, b: 7, h: 8, n: 9, j: 10, m: 11, ",": 12,
                 q: 12, 2: 13, w: 14, 3: 15, e: 16, r: 17, 5: 18, t: 19, 6: 20, y: 21, 7: 22, u: 23, i: 24 };
 
-const mus = { song: 0, row: 0, ch: 0, octave: 4, player: null, tab: "songs" };
+// mode: "roll" (piano roll, pianoroll.js) or "tracker"; len: rows a new roll note lasts
+const mus = { song: 0, row: 0, ch: 0, octave: 4, player: null, tab: "songs", mode: "roll", len: 2, rollScroll: null };
 
 // Songs | Sounds tabs at the top of the Music view.
 function musicTabs() {
@@ -96,17 +97,20 @@ function buildMusicView() {
       <label>Speed <input id="mspeed" type="number" min="1" max="30" value="${s.speed}"> frames a row</label>
       <label>Rows <input id="mrows" type="number" min="1" max="${MAX_ROWS}" value="${s.rows}"></label>
       <label><input id="mloop" type="checkbox"${s.loop ? " checked" : ""}> Loop</label>
-      <label>Octave <select id="moct">${octOpts}</select></label>
+      ${mus.mode === "tracker" ? `<label>Octave <select id="moct">${octOpts}</select></label>` : ""}
+      <span class="seg"><button id="mroll" class="${mus.mode === "roll" ? "on" : ""}">Piano roll</button><button id="mtrack" class="${mus.mode === "tracker" ? "on" : ""}">Tracker</button></span>
     </div>
-    <table class="tracker"><thead><tr><th></th>${CHANNELS.map((ch) => `<th>${CH_LABELS[ch]}<div class="chset">${channelControls(ch)}</div></th>`).join("")}</tr></thead>
+    ${mus.mode === "roll" ? rollHtml() : `<table class="tracker"><thead><tr><th></th>${CHANNELS.map((ch) => `<th>${CH_LABELS[ch]}<div class="chset">${channelControls(ch)}</div></th>`).join("")}</tr></thead>
       <tbody id="mgrid"></tbody></table>
     <p class="hint">Click a cell, then play notes on your keyboard: Z S X D C V G B H N J M is one octave
       from C (Q 2 W 3 E R 5 T 6 Y 7 U is the next). <b>.</b> stops the note, Delete clears,
       arrows move, [ and ] change octave. Empty cells keep the last note going.
-      Pulse plays A-1 to B-7, triangle A-0 to B-6 (no volume control); on noise the note picks a hiss pitch.</p>`;
+      Pulse plays A-1 to B-7, triangle A-0 to B-6 (no volume control); on noise the note picks a hiss pitch.</p>`}`;
   wireMusicTabs();
   $("msong").value = mus.song;
-  $("msong").onchange = (e) => { mus.song = +e.target.value; mus.row = 0; buildMusicView(); };
+  $("msong").onchange = (e) => { mus.song = +e.target.value; mus.row = 0; mus.rollScroll = null; buildMusicView(); };
+  $("mroll").onclick = () => { mus.mode = "roll"; buildMusicView(); };
+  $("mtrack").onclick = () => { mus.mode = "tracker"; buildMusicView(); };
   $("mnew").onclick = newSong;
   $("mren").onclick = () => {
     const name = prompt("Rename song:", s.name);
@@ -118,6 +122,7 @@ function buildMusicView() {
   $("mspeed").onchange = (e) => { s.speed = clampInt(e.target.value, 1, 30); markDirty(); e.target.value = s.speed; };
   $("mrows").onchange = (e) => { resizeSong(s, clampInt(e.target.value, 1, MAX_ROWS)); markDirty(); buildMusicView(); };
   $("mloop").onchange = (e) => { s.loop = e.target.checked; markDirty(); };
+  if (mus.mode === "roll") { wireRoll(s); return; }
   $("moct").onchange = (e) => { mus.octave = +e.target.value; };
   for (const ch of CHANNELS) {
     const c = s.channels[ch];
@@ -178,7 +183,7 @@ function resizeSong(s, rows) {
 
 // Keyboard entry, active while the music view is showing.
 function musicKey(e) {
-  if (!P.songs.length || $("musicview").hidden || mus.tab !== "songs") return;
+  if (!P.songs.length || $("musicview").hidden || mus.tab !== "songs" || mus.mode !== "tracker") return;
   if (/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const s = song(), ch = CHANNELS[mus.ch];
@@ -350,6 +355,7 @@ function startPreview(s) {
     if (!s.loop && t > songLen) { stopPreview(); return; }
     const row = Math.floor((t % songLen) / rowTime);
     document.querySelectorAll("#mgrid tr.playing").forEach((tr) => tr.classList.remove("playing"));
+    rollPlayhead(row);
     const tr = $("mgrid") && $("mgrid").children[row];
     if (tr) tr.classList.add("playing");
     p.raf = requestAnimationFrame(follow);
@@ -365,4 +371,5 @@ function stopPreview() {
   cancelAnimationFrame(p.raf);
   p.out.disconnect();
   document.querySelectorAll("#mgrid tr.playing").forEach((tr) => tr.classList.remove("playing"));
+  rollPlayhead(-1);
 }

@@ -240,7 +240,20 @@ and a fire crackles in the house.
 
 ## Music
 
-Press **Music** at the top to open the tracker. A song has four columns, one
+Press **Music** at the top to open the song editor. It starts in the
+**Piano roll**: notes are bars, with time running left to right and pitch
+bottom to top. Pick a channel (Pulse 1, Pulse 2, Triangle, Noise) above it.
+- Tap or click an empty spot to add a note. **New notes last** sets how long
+  a new note is.
+- Drag a note to move it in time or pitch. You hear it as it moves.
+- Drag a note's right end to make it longer or shorter.
+- **Erase** (or right-click) removes notes.
+- Drag empty space to scroll.
+
+The other pitched channels show as faint bars so you can line notes up. On
+the noise channel each row is one of its 16 hiss pitches.
+
+**Tracker** switches to the same song as a table. A song has four columns, one
 per NES sound channel: two pulse (pick a duty for its tone, and a volume),
 triangle (bass; the NES gives it no volume control) and noise (drums and
 hiss). Click a cell and play notes on your computer keyboard: Z S X D C V G B

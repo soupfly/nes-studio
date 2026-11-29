@@ -233,3 +233,14 @@ header #status { order: 6; }
 #brpath { flex: 1; min-width: 0; width: 100%; }
 .here-project { overflow-wrap: anywhere; }
 .modalwin .row input:not([type]) { min-width: 0; flex: 1 1 160px; }
+
+/* piano roll */
+.roll { overflow: auto; max-height: 62vh; max-width: 100%; border: 1px solid #3a3e47; border-radius: 4px; margin-top: 6px; overscroll-behavior: contain; }
+.rollgrid { display: grid; grid-template-columns: 44px max-content; width: max-content; }
+.rollgrid canvas { border: 0; image-rendering: auto; }
+.rollcorner { position: sticky; top: 0; left: 0; z-index: 3; background: #24272e; }
+#rollruler { position: sticky; top: 0; z-index: 2; }
+#rollkeys { position: sticky; left: 0; z-index: 2; }
+#rollnotes { touch-action: none; cursor: pointer; }
+.rollch button { border-bottom: 3px solid var(--chc); }
+.chset select, .chset input { margin-left: 4px; }
