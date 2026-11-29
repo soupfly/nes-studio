@@ -164,7 +164,9 @@ header button, header a, header label { white-space: nowrap; }
 #scene, #pixeled, #sgraph { touch-action: none; }
 #scene.scrolling { cursor: grab; }
 #tileset { touch-action: none; }
-/* phones: the tile grid and pixel editor fill the width */
+/* phones: the tile grid, pixel editor and NES colours fill the width */
+#nespicker { grid-template-columns: repeat(16, 1fr); }
+#nespicker div { width: auto; height: auto; aspect-ratio: 1; }
 #tileset, #pixeled { width: 100%; height: auto; aspect-ratio: 1; }
 #left { max-width: none; }
 #touchtools { flex-wrap: nowrap; overflow-x: auto; }
@@ -211,6 +213,8 @@ header button, header a, header label { white-space: nowrap; }
   #left { width: 290px; flex: none; }
   #tileset { width: 256px; }
   #pixeled { width: 192px; }
+  #nespicker { grid-template-columns: repeat(16, 16px); }
+  #nespicker div { width: 16px; height: 16px; }
   .narrow { display: none; }
   #scenebar, #modes { flex-wrap: wrap; overflow: visible; gap: 12px; }
   #modes label { background: none; padding: 0; }
